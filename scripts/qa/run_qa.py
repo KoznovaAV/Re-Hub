@@ -281,7 +281,7 @@ def q02(admin: Api, operator: Api):
         expect(all(item.get("message") and item.get("code") for item in preview["errors"]),
                "preview errors are not ready for CSV")
         csv_text = error_csv(preview["errors"])
-        expect("DUPLICATE_KEY" in csv_text and "Лист;Строка" in csv_text,
+        expect("DUPLICATE_KEY" in csv_text and '"Лист";"Строка"' in csv_text,
                "error CSV does not contain codes/header")
 
         upload(admin, "/api/v1/slices", path, context, expected=422)
