@@ -229,14 +229,30 @@ def q01(admin: Api, operator: Api, second_operator: Api):
         temp.cleanup()
 
 
+def csv_safe(value):
+    text = "" if value is None else str(value)
+    if text.lstrip()[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        text = "'" + text
+    return text
+
+
+def complete_error(error):
+    return (bool(error.get("code")) and bool(error.get("message"))
+            and (error.get("scope") != "row" or error.get("row") is not None))
+
+
 def error_csv(errors):
     rows = [["Лист", "Строка", "Колонка", "ID", "Период", "Код", "Причина", "Значение"]]
     for error in errors:
-        rows.append([error.get("sheet"), error.get("row"), error.get("column"),
-                     error.get("external_id"), error.get("period_code"),
-                     error.get("code"), error.get("message"), error.get("raw_value")])
+        if not complete_error(error):
+            continue
+        rows.append([csv_safe(error.get("sheet")), csv_safe(error.get("row")),
+                     csv_safe(error.get("column")), csv_safe(error.get("external_id")),
+                     csv_safe(error.get("period_code")), csv_safe(error.get("code")),
+                     csv_safe(error.get("message")), csv_safe(error.get("raw_value"))])
     buffer = io.StringIO()
-    csv.writer(buffer, delimiter=";", lineterminator="\r\n").writerows(rows)
+    csv.writer(buffer, delimiter=";", lineterminator="\r\n",
+               quoting=csv.QUOTE_ALL).writerows(rows)
     return buffer.getvalue()
 
 
