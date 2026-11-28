@@ -18,7 +18,7 @@
 
 ## Где запускается
 
-- `scripts/qa/run_qa.py::q04` — E2E через Go API/PostgreSQL в CI Compose.
+- `scripts/qa/run_qa.py` (функция `q04`) — E2E через Go API/PostgreSQL в CI Compose.
 - `frontend/src/qa-regression.test.mjs` — Node-тесты в CI (`npm test`).
 - существующие Go-тесты `backend/internal/api/call_list_integration_test.go` и
   `backend/internal/store/workflow_test.go` — в CI job `Go tests`.

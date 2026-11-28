@@ -30,3 +30,15 @@ test('error CSV escapes formulas and quotes instead of executing them', () => {
 test('empty error list still produces a downloadable header', () => {
   assert.equal(buildErrorsCsv([]), ERROR_CSV_HEADER.map((cell) => `"${cell}"`).join(';'));
 });
+
+test('incomplete row errors are omitted like server CompleteForCSV', () => {
+  const csv = buildErrorsCsv([
+    {scope: 'row', code: 'INVALID_INTEGER', message: 'bad number'},
+    {scope: 'row', row: 4, code: '', message: 'no code'},
+    {scope: 'file', code: 'INVALID_XLSX', message: 'bad file'},
+  ]);
+  const lines = csv.split('\r\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[1], /INVALID_XLSX/);
+  assert.doesNotMatch(csv, /INVALID_INTEGER|no code/);
+});
