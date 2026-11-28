@@ -15,6 +15,7 @@ import csv
 import io
 import json
 import os
+import secrets
 import sys
 import uuid
 from datetime import date, timedelta
@@ -81,17 +82,31 @@ class Api:
         return status, payload
 
 
+    def raw(self, method, path, expected=200):
+        headers = {"X-Role": self.role, "X-User-Id": self.user}
+        request = Request(BASE + path, headers=headers, method=method)
+        try:
+            with urlopen(request, timeout=90) as reply:
+                status, body = reply.status, reply.read()
+        except HTTPError as exc:
+            status, body = exc.code, exc.read()
+        allowed = expected if isinstance(expected, (tuple, list, set)) else (expected,)
+        expect(status in allowed, f"{method} {path}: {status}; expected {sorted(allowed)}")
+        return status, body
+
+
 def read_text(path):
     return Path(path).read_text(encoding="utf-8")
 
 
-def rewrite_ids(root: Path, prefix: str):
+def rewrite_ids(root: Path, prefix: str, offset: int = 0):
     for path in root.glob("*.xlsx"):
         book = load_workbook(path)
         for sheet in book:
             for row in sheet.iter_rows(min_row=3):
-                if isinstance(row[0].value, str):
-                    row[0].value = row[0].value.replace("AAA", prefix, 1)
+                value = row[0].value
+                if isinstance(value, str) and value.startswith("AAA") and value[3:].isdigit():
+                    row[0].value = f"{prefix}{int(value[3:]) + offset:05d}"
         book.save(path)
         book.close()
 
@@ -123,7 +138,9 @@ def prepare(prefix: str, count: int = 30):
     temp = TemporaryDirectory()
     root = Path(temp.name)
     generate(root, count, 42)
-    rewrite_ids(root, prefix)
+    # Уникальный диапазон ID делает повторный QA-прогон независимым от
+    # назначений и пула предыдущего прогона на той же базе.
+    rewrite_ids(root, prefix, secrets.randbelow(90_000))
     return temp, root
 
 
@@ -136,12 +153,6 @@ def import_snapshot(api: Api, root: Path, name: str, expected=201, accept_partia
     return upload(api, "/api/v1/slices", root / f"{name}.xlsx",
                   read_text(root / f"{name}.context.json"),
                   accept_partial=accept_partial, expected=expected)
-
-
-def first_client(api: Api, period=PERIOD):
-    _, result = api.call("GET", f"/api/v1/call-list?period={period}")
-    expect(result.get("data"), "call list is empty")
-    return result["data"][0]["external_id"]
 
 
 def q01(admin: Api, operator: Api, second_operator: Api):
@@ -160,13 +171,18 @@ def q01(admin: Api, operator: Api, second_operator: Api):
         import_snapshot(admin, root, "snapshot_2")
         import_snapshot(operator, root, "snapshot_1", expected=403)
 
+        _, preview = upload(admin, "/api/v1/slices?preview=true",
+                            root / "snapshot_2.xlsx", read_text(root / "snapshot_2.context.json"),
+                            expected=200)
+        preview_ids = {row["externalId"] for row in preview["rows"]
+                       if row["externalId"].startswith("QAA")}
         _, call_list = admin.call("GET", f"/api/v1/call-list?period={PERIOD}")
         expect(call_list["data"], "administrator call list is empty")
         operator.call("GET", f"/api/v1/call-list?period={PERIOD}", expected=403)
 
         code = next((item["external_id"] for item in call_list["data"]
-                     if item["external_id"].startswith("QAA")), None)
-        expect(code, "QAA client is missing from the call list")
+                     if item["external_id"] in preview_ids), None)
+        expect(code, "QAA client is missing from the latest call list")
         operator.call("GET", f"/api/v1/clients/{code}", expected=403)
         admin.call("GET", f"/api/v1/clients/{code}")
         _, pooled = admin.call("POST", "/api/v1/pool",
@@ -224,14 +240,15 @@ def error_csv(errors):
     return buffer.getvalue()
 
 
-def q02(admin: Api):
+def q02(admin: Api, operator: Api):
     temp, root = prepare("QBA")
     try:
         import_clients(admin, root)
         path = root / "snapshot_2.xlsx"
         book = load_workbook(path)
         sheet = book.worksheets[0]
-        sheet.append(["QBA00001", None, None, 10, 2])
+        first_id = sheet.cell(3, 1).value
+        sheet.append([first_id, None, None, 10, 2])
         sheet.append(["ZZZ99999", None, None, 10, 2])
         sheet.append(["#N/A", None, None, 10, 2])
         sheet.cell(4, 4, 1)
@@ -262,6 +279,20 @@ def q02(admin: Api):
         expect({item["code"] for item in data["errors"]} >= expected_codes,
                "partial import lost error details")
 
+        # #107 добавляет серверный CSV. Если endpoint ещё не в этой ветке,
+        # фиксируем skip; после merge он проверяется реальным GET.
+        server_csv = "skipped: endpoint is not in this branch"
+        import_id = data["import_id"]
+        status, body = admin.raw(
+            "GET", f"/api/v1/imports/{import_id}/errors.csv", expected=(200, 404))
+        if status == 200:
+            csv_body = body.decode("utf-8-sig")
+            expect('"Лист";"Строка"' in csv_body, "server CSV has no expected header")
+            server_rows = len([line for line in csv_body.splitlines() if line]) - 1
+            expect(server_rows >= 1, "server CSV has no error rows")
+            operator.raw("GET", f"/api/v1/imports/{import_id}/errors.csv", expected=403)
+            server_csv = f"tested: {server_rows} rows"
+
         valid_code = preview["rows"][0]["externalId"]
         _, card = admin.call("GET", f"/api/v1/clients/{valid_code}")
         history = card.get("history", [])
@@ -280,7 +311,7 @@ def q02(admin: Api):
         expect(counters["created"] == 0 and counters["updated"] == 30,
                f"repeated clients import: {counters}")
         return {"preview_errors": sorted(codes), "accepted": data["counters"]["rows_ok"],
-                "csv_rows": len(preview["errors"]) + 1}
+                "csv_rows": len(preview["errors"]) + 1, "server_csv": server_csv}
     finally:
         temp.cleanup()
 
@@ -297,6 +328,11 @@ def q04(admin: Api, operator: Api):
             admin.call("GET", f"/api/v1/call-list?period={PERIOD}&{query}", expected=422)
         operator.call("GET", f"/api/v1/call-list?period={PERIOD}", expected=403)
 
+        _, preview = upload(admin, "/api/v1/slices?preview=true",
+                            root / "snapshot_2.xlsx", read_text(root / "snapshot_2.context.json"),
+                            expected=200)
+        preview_ids = {row["externalId"] for row in preview["rows"]
+                       if row["externalId"].startswith("QCA")}
         _, call_list = admin.call(
             "GET", f"/api/v1/call-list?period={PERIOD}&min_unsent=0&min_share=0&contacted=no")
         expect(call_list["data"], "filtered call list is empty")
@@ -315,8 +351,8 @@ def q04(admin: Api, operator: Api):
                "clients filter returned excluded/inactive rows")
 
         code = next((item["external_id"] for item in call_list["data"]
-                     if item["external_id"].startswith("QCA")), None)
-        expect(code, "QCA client is missing from the call list")
+                     if item["external_id"] in preview_ids), None)
+        expect(code, "QCA client is missing from the latest call list")
         _, pooled = admin.call("POST", "/api/v1/pool", {"ids": [code], "period": PERIOD})
         expect(pooled.get("changed", 0) >= 1, f"pool was not changed: {pooled}")
         operator.call("POST", f"/api/v1/clients/{code}/take", expected=200)
@@ -365,7 +401,7 @@ def main():
     operator = Api("operator", OPERATOR_1)
     second_operator = Api("operator", OPERATOR_2)
     tasks = [("Q-01", lambda: q01(admin, operator, second_operator)),
-             ("Q-02", lambda: q02(admin)),
+             ("Q-02", lambda: q02(admin, operator)),
              ("Q-04", lambda: q04(admin, operator))]
     report = {"backend": BASE, "period": PERIOD, "tasks": []}
     failed = False

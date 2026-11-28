@@ -18,9 +18,13 @@ E2E-прогон выполняется в CI Compose.
 
 ## Автотесты
 
-- `scripts/qa/run_qa.py::q02` — API/БД, реальные XLSX и PostgreSQL.
-- `frontend/src/import-errors.test.mjs` — сборка CSV, заголовок, экранирование,
-  защита от формул, пустой список.
+- `scripts/qa/run_qa.py` (функция `q02`) — API/БД, реальные XLSX и PostgreSQL.
+  Если в ветке есть серверный endpoint `GET /api/v1/imports/{id}/errors.csv`,
+  он проверяется реальным запросом (200/403 и строки); иначе шаг помечается
+  `skipped` до merge соответствующего контракта.
+- `frontend/src/import-errors.test.mjs` — fallback-сборка CSV, заголовок,
+  экранирование, защита от формул, пустой список и отбрасывание неполных строк
+  по тем же правилам, что `CompleteForCSV`.
 
 ## Запуск
 

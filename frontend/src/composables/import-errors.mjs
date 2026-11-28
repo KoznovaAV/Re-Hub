@@ -4,10 +4,14 @@ export const ERROR_CSV_HEADER = [
   "Лист", "Строка", "Колонка", "ID", "Период", "Код", "Причина", "Значение",
 ];
 
+export function completeForCsv(error) {
+  return Boolean(error.code && error.message && (error.scope !== "row" || error.row != null));
+}
+
 export function buildErrorsCsv(errors) {
   const rows = [
     ERROR_CSV_HEADER,
-    ...errors.map((error) => [
+    ...errors.filter(completeForCsv).map((error) => [
       error.sheet,
       error.row,
       error.column,
