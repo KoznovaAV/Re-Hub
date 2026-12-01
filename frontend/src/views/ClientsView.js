@@ -144,6 +144,7 @@ export default defineComponent({
         <div class="grid grid--4">
           <UiSelect v-model="period" :options="periodOptions" label="Период документов" />
           <label class="field"><span class="field__label">Не передано документов от</span><input v-model="minUnsent" class="input" type="number" min="0" step="1" /></label>
+          <label class="field"><span class="field__label">Не передано документов до</span><input v-model="maxUnsent" class="input" type="number" min="0" step="1" placeholder="Без ограничения" /></label>
           <UiSelect v-model="callFilter" :options="callOptions" label="История обзвона" />
           <div class="search">
             <span class="search__icon">⌕</span>
@@ -153,6 +154,7 @@ export default defineComponent({
           <UiSelect v-model="stage" :options="stageOptions" label="Этап обзвона" />
           <UiSelect v-model="tag" :options="tagOptions" label="Тип клиента" />
         </div>
+        <p v-if="rangeError" class="field__error import-note" role="alert">{{ rangeError }}</p>
         <div class="row row--wrap row--between filters-actions">
           <div class="row row--wrap">
             <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />

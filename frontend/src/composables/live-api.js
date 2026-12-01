@@ -1,13 +1,23 @@
-import { store, periods, users } from '../mock/data.js';
+import { store, periods, users, formatPeriodCode } from '../mock/data.js';
 
 export const actorIDs={admin:'00000000-0000-0000-0000-000000000001','operator-a':'00000000-0000-0000-0000-000000000002','operator-b':'00000000-0000-0000-0000-000000000003'};
 const actorKey=id=>Object.keys(actorIDs).find(key=>actorIDs[key]===id)??null;
 const day=value=>value?String(value).slice(0,10):null;
 export async function request(path,{method='GET',body,actor=store.actor}={}){
- const headers={'X-Role':users[actor]?.role??'operator','X-User-Id':actorIDs[actor]};
+ const headers=store.session ? {} : {'X-Role':users[actor]?.role??'operator','X-User-Id':actorIDs[actor]};
  if(body&&!(body instanceof FormData)){headers['Content-Type']='application/json';body=JSON.stringify(body);}
  const response=await fetch('/api/v1'+path,{method,headers,body,signal:AbortSignal.timeout(60000)});
- const result=await response.json();if(!response.ok)throw new Error(result.message??result.error??'Запрос не выполнен');return result;
+ const result = await response.json().catch(() => ({}));
+ if (!response.ok) {
+  if (store.session && result.code === 'SESSION_REQUIRED' && path !== '/session') window.location.reload();
+  const message = result.code === 'PARSER_ERROR'
+   ? 'Не удалось обработать файл. Попробуйте ещё раз. Если ошибка повторится, сообщите команде поддержки.'
+   : result.message ?? result.error ?? 'Запрос не выполнен';
+  const error = new Error(message);
+  error.status = response.status;
+  throw error;
+ }
+ return result;
 }
 let generation=0;
 export async function reloadWorkspace(){
@@ -25,7 +35,7 @@ export async function reloadWorkspace(){
    offset+=(page.data??[]).length;if(offset>=page.meta.total)break;if(!page.data.length)throw new Error('Неполная страница клиентов');
   }
   if(token!==generation)return;
-  periods.splice(0,periods.length,...(p.data??[]).map(v=>({code:v.code,label:v.code})));
+  periods.splice(0,periods.length,...(p.data??[]).map(v=>({code:v.code,label:formatPeriodCode(v.code)})));
   store.periodDates={};for(const slice of s.data??[]){const date=day(slice.slice_date);if(date>(store.periodDates[slice.period_code]??''))store.periodDates[slice.period_code]=date;}
   store.clients=items;
   store.importLog=(s.data??[]).map(v=>({id:v.id,date:day(v.slice_date),kind:'Срез',file:v.file_name,accepted:v.rows,errors:0}));

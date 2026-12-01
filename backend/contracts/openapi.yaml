@@ -1,9 +1,7 @@
 openapi: 3.0.3
 info:
   title: ReHub API
-  description: Реализованный API прототипа. X-Role и X-User-Id задаются клиентом, это демонстрационная идентификация,
-    не аутентификация. /auth/login и JWT не реализованы. После импорта CSV ошибок доступен через
-    GET /imports/{id}/errors.csv (чтение из import_errors).
+  description: По умолчанию API использует серверную cookie-сессию. X-Role и X-User-Id применяются только в явно включённом демонстрационном режиме.
   version: 1.0.0
   contact:
     name: Команда ReHub
@@ -16,6 +14,38 @@ tags:
 - name: Workflow
 - name: Diagnostics
 paths:
+  /session/login:
+    post:
+      summary: Войти по логину и паролю
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string}
+                password: {type: string, format: password}
+      responses:
+        '200':
+          description: Пользователь (id, username, role) и cookie rehub_session
+        '401':
+          description: Неверный логин или пароль
+  /session:
+    get:
+      summary: Получить текущего пользователя
+      responses:
+        '200':
+          description: Пользователь (id, username, role)
+        '401':
+          description: Нет действующей сессии
+  /session/logout:
+    post:
+      summary: Завершить сессию
+      responses:
+        '200':
+          description: Сессия удалена и cookie очищена
   /slices:
     get:
       tags:
@@ -201,6 +231,12 @@ paths:
         schema:
           type: integer
           minimum: 0
+      - name: max_unsent
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+        description: Верхняя граница включительно, не меньше min_unsent; без параметра ограничение отсутствует
       - name: min_share
         in: query
         schema:

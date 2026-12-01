@@ -39,6 +39,7 @@ services:
     image: ghcr.io/${IMAGE_OWNER:?IMAGE_OWNER is required}/rehub-backend:${IMAGE_TAG:?IMAGE_TAG is required}
     restart: unless-stopped
     environment:
+      REHUB_SECURE_COOKIE: ${REHUB_SECURE_COOKIE:-true}
       BACKEND_ADDR: 0.0.0.0:8080
       PYTHON_SERVICE_URL: http://parser-service:8001
       DATABASE_URL: postgres://${POSTGRES_USER:-rehub}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-rehub}?sslmode=disable

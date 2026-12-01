@@ -109,6 +109,7 @@ jobs:
     timeout-minutes: 15
     env:
       COMPOSE_PROJECT_NAME: rehub-ci
+      REHUB_AUTH_MODE: demo
     steps:
       - uses: actions/checkout@v4
       - name: Validate compose config
@@ -119,6 +120,14 @@ jobs:
         run: docker compose exec -T parser-service python - < scripts/smoke-parser.py
       - name: QA scenarios Q-01, Q-02, Q-04
         run: docker compose exec -T parser-service python - < scripts/qa/run_qa.py
+      - name: Verify server sessions through the frontend
+        env:
+          REHUB_AUTH_MODE: session
+        run: |
+          docker compose up -d --wait backend frontend
+          test_password="$(openssl rand -hex 24)"
+          printf '%s' "$test_password" | docker compose exec -T backend rehub-api set-password operator-a
+          QA_SESSION_PASSWORD="$test_password" python3 scripts/qa/check_sessions.py
       - name: Show service logs
         if: failure()
         run: docker compose logs --tail=150
