@@ -56,9 +56,25 @@ class Api:
     def __init__(self, role="admin", user=ADMIN):
         self.role = role
         self.user = user
+        self.cookie = None
+        password = os.environ.get("QA_SESSION_PASSWORD")
+        if password:
+            username = {ADMIN: "admin", OPERATOR_1: "operator-a", OPERATOR_2: "operator-b"}[user]
+            request = Request(
+                BASE + "/api/v1/session/login",
+                data=json.dumps({"username": username, "password": password}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(request, timeout=10) as response:
+                self.cookie = response.headers["Set-Cookie"].split(";", 1)[0]
+
+    def headers(self):
+        if self.cookie:
+            return {"Cookie": self.cookie}
+        return {"X-Role": self.role, "X-User-Id": self.user}
 
     def call(self, method, path, body=None, content_type=None, expected=200):
-        headers = {"X-Role": self.role, "X-User-Id": self.user}
+        headers = self.headers()
         if body is not None:
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -83,7 +99,7 @@ class Api:
 
 
     def raw(self, method, path, expected=200):
-        headers = {"X-Role": self.role, "X-User-Id": self.user}
+        headers = self.headers()
         request = Request(BASE + path, headers=headers, method=method)
         try:
             with urlopen(request, timeout=90) as reply:

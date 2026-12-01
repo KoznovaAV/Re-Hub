@@ -62,6 +62,9 @@ func (s *Server) ready(w http.ResponseWriter) bool {
 }
 
 func actorID(r *http.Request) string {
+	if user, ok := r.Context().Value(identityKey{}).(sessionIdentity); ok {
+		return user.ID
+	}
 	if value := strings.TrimSpace(r.Header.Get("X-User-Id")); value != "" {
 		return value
 	}
@@ -69,6 +72,9 @@ func actorID(r *http.Request) string {
 }
 
 func isAdmin(r *http.Request) bool {
+	if user, ok := r.Context().Value(identityKey{}).(sessionIdentity); ok {
+		return user.Role == "admin"
+	}
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Role")), "admin")
 }
 
@@ -232,6 +238,15 @@ func (s *Server) callList(w http.ResponseWriter, r *http.Request) {
 		}
 		minimum = value
 	}
+	var maximum *int
+	if q.Get("max_unsent") != "" {
+		value, e := strconv.Atoi(q.Get("max_unsent"))
+		if e != nil || value < minimum {
+			writeError(w, 422, "INVALID_FILTER", "max_unsent must be an integer greater than or equal to min_unsent")
+			return
+		}
+		maximum = &value
+	}
 	if q.Get("min_share") != "" && parseShare(q.Get("min_share")) == nil {
 		writeError(w, 422, "INVALID_FILTER", "min_share must be between 0 and 100")
 		return
@@ -242,7 +257,7 @@ func (s *Server) callList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	excluded, inactive := false, false
-	filters := store.ListFilters{PeriodCode: period, MinUnsent: minimum, CallList: true, Stage: q.Get("stage"), Tag: q.Get("tag"), Contacted: contacted, MinShare: parseShare(q.Get("min_share")), Excluded: &excluded, Inactive: &inactive, Assigned: "free", Limit: limit, Offset: offset, Sort: "external_id"}
+	filters := store.ListFilters{PeriodCode: period, MinUnsent: minimum, MaxUnsent: maximum, CallList: true, Stage: q.Get("stage"), Tag: q.Get("tag"), Contacted: contacted, MinShare: parseShare(q.Get("min_share")), Excluded: &excluded, Inactive: &inactive, Assigned: "free", Limit: limit, Offset: offset, Sort: "external_id"}
 	clients, total, err := s.store.ListClients(r.Context(), filters)
 	if err != nil {
 		log.Printf("call list: %v", err)
@@ -252,7 +267,7 @@ func (s *Server) callList(w http.ResponseWriter, r *http.Request) {
 	if clients == nil {
 		clients = []store.Client{}
 	}
-	writeJSON(w, 200, map[string]any{"data": clients, "meta": map[string]any{"total": total, "returned": len(clients), "limit": limit, "offset": offset, "filters": map[string]any{"period": period, "min_unsent": minimum, "min_share": filters.MinShare, "contacted": contacted, "excluded": false, "inactive": false, "assigned": "free"}}})
+	writeJSON(w, 200, map[string]any{"data": clients, "meta": map[string]any{"total": total, "returned": len(clients), "limit": limit, "offset": offset, "filters": map[string]any{"period": period, "min_unsent": minimum, "max_unsent": maximum, "min_share": filters.MinShare, "contacted": contacted, "excluded": false, "inactive": false, "assigned": "free"}}})
 }
 
 func (s *Server) getClient(w http.ResponseWriter, r *http.Request) {

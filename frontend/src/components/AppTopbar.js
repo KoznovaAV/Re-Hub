@@ -7,9 +7,10 @@ export default defineComponent({
   props: {
     view: { type: String, required: true },
     clientName: { type: String, default: "" },
+    session: Boolean,
     actor: { type: String, required: true },
   },
-  emits: ["update:actor", "navigate"],
+  emits: ["update:actor", "navigate", "logout"],
   setup(props) {
     const themeToggle = ref(null);
     onMounted(() => connectThemeToggle(themeToggle.value));
@@ -41,7 +42,9 @@ export default defineComponent({
         <button ref="themeToggle" type="button" class="btn btn--secondary theme-toggle">Светлая тема</button>
         <div class="actor">
           <div class="actor__avatar">{{ users[actor].short }}</div>
-          <select :value="actor" aria-label="Текущий пользователь" @change="$emit('update:actor', $event.target.value)">
+          <span v-if="session">{{ users[actor].name }}</span>
+          <button v-if="session" type="button" class="btn btn--secondary" @click="$emit('logout')">Выйти</button>
+          <select v-else :value="actor" aria-label="Текущий пользователь" @change="$emit('update:actor', $event.target.value)">
             <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
           </select>
         </div>
