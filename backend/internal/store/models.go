@@ -68,6 +68,7 @@ type ListFilters struct {
 	PoolOnly    bool
 	PeriodCode  string
 	MinUnsent   int
+	MaxUnsent   *int
 	CallList    bool
 	ExternalID  string
 	INN         string
@@ -93,6 +94,8 @@ type NewClientData struct {
 	Excluded       bool
 	Active         *bool
 	SourceRow      int
+	SourceSheet    string
+	SourceColumn   string
 }
 
 type ParsedRow struct {

@@ -1,4 +1,4 @@
-import {reloadWorkspace} from "./composables/live-api.js";
+import {reloadWorkspace,request} from "./composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { store, clientMetrics, users } from "./mock/data.js";
 import { pushToast, dismissToast, toasts } from "./composables/useToast.js";
@@ -26,9 +26,9 @@ export default defineComponent({
     ImportView,
   },
   setup() {
-    const view = ref("dashboard");
+    const view = ref(store.signedIn && store.actor !== "admin" ? "work" : "dashboard");
     const selectedId = ref("");
-    const actor = ref("admin");
+    const actor = ref(store.signedIn ? store.actor : "admin");
     const lastList = ref("clients");
     const archiveGroup = ref("all");
 
@@ -72,7 +72,29 @@ export default defineComponent({
       pushToast("Пользователь переключён", `Текущая роль: ${users[value].name}.`, "info");
     }
 
+    const login = ref("");
+    const password = ref("");
+    const sessionError = ref("");
+    const submitting = ref(false);
+
+    async function changeSession(path, body) {
+      submitting.value = true;
+      sessionError.value = "";
+      try {
+        await request(path, { method: "POST", body });
+        window.location.reload();
+      } catch (error) {
+        sessionError.value = error.message;
+      } finally {
+        submitting.value = false;
+        password.value = "";
+      }
+    }
+
     return {
+      login, password, sessionError, submitting,
+      signIn: () => changeSession("/session/login", { username: login.value, password: password.value }),
+      signOut: () => changeSession("/session/logout"),
       view,
       selectedId,
       actor,
@@ -90,7 +112,17 @@ export default defineComponent({
     };
   },
   template: `
-    <div class="app">
+    <main v-if="store.session && !store.signedIn" class="login-page">
+      <form class="login-form" @submit.prevent="signIn">
+        <h1>Вход в Re:Hub</h1>
+        <label>Логин <input v-model="login" required autocomplete="username"></label>
+        <label>Пароль <input v-model="password" type="password" required autocomplete="current-password"></label>
+        <p v-if="sessionError" role="alert">{{ sessionError }}</p>
+        <button class="btn btn--primary" :disabled="submitting">Войти</button>
+      </form>
+      <UiToastStack :toasts="toasts" @dismiss="dismissToast" />
+    </main>
+    <div v-else class="app">
  <div v-if="store.loading" role="status">Загрузка данных…</div>
       <AppSidebar
         :view="view"
@@ -104,9 +136,12 @@ export default defineComponent({
           :view="view"
           :client-name="selectedClient ? selectedClient.name : ''"
           :actor="actor"
+          :session="store.session"
+          @logout="signOut"
           @update:actor="setActor"
           @navigate="navigate"
         />
+        <p v-if="sessionError" role="alert">{{ sessionError }}</p>
         <DashboardView
           v-if="view === 'dashboard'"
           :clients="store.clients"

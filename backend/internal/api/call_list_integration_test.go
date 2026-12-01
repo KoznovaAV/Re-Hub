@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,35 @@ func TestCallListAgainstThirtyControlClients(t *testing.T) {
 			}
 		}
 	}
-	for _, query := range []string{"period=UNKNOWN", "min_unsent=-1", "min_share=NaN", "contacted=maybe"} {
+	for _, maximum := range []string{"0", "30", "40"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/v1/call-list?tag=h00-control&period=2026Q3&max_unsent="+maximum, nil)
+		r.Header.Set("X-Role", "admin")
+		mux.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("upper bound: %d %s", w.Code, w.Body.String())
+		}
+		var result struct {
+			Data []store.Client
+			Meta struct{ Total int }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		bound, _ := strconv.Atoi(maximum)
+		if bound == 0 && result.Meta.Total != 0 {
+			t.Fatal("zero upper bound was ignored")
+		}
+		if bound == 40 && result.Meta.Total == 0 {
+			t.Fatal("inclusive bound removed all eligible clients")
+		}
+		for _, client := range result.Data {
+			if client.Latest == nil || client.Latest.NotSentDocs > bound {
+				t.Fatalf("upper bound ignored: %+v", client)
+			}
+		}
+	}
+	for _, query := range []string{"period=UNKNOWN", "min_unsent=-1", "max_unsent=-1", "min_unsent=20&max_unsent=19", "max_unsent=abc", "min_share=NaN", "contacted=maybe"} {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "/api/v1/call-list?"+query, nil)
 		r.Header.Set("X-Role", "admin")

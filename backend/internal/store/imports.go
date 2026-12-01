@@ -143,23 +143,10 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		sourceKeyMode = "anonymous"
 	}
 
-	counts := make(map[string]int)
+	rows, domainErrors := ValidateClientRows(rows)
 	created, updated, rowsOK := 0, 0, 0
-	importErrors := append([]ParsedError{}, parserErrors...)
-
+	importErrors := append(append([]ParsedError{}, parserErrors...), domainErrors...)
 	for _, row := range rows {
-		counts[row.ExternalID]++
-	}
-	for _, row := range rows {
-		if row.ExternalID == "" {
-			importErrors = append(importErrors, ParsedError{Scope: "row", Code: "MISSING_KEY", Message: "external_id is required"})
-			continue
-		}
-		if counts[row.ExternalID] > 1 {
-			importErrors = append(importErrors, ParsedError{Scope: "row", Code: "DUPLICATE_KEY", Message: "duplicate external_id: " + row.ExternalID})
-			continue
-		}
-
 		active := true
 		if row.Active != nil {
 			active = *row.Active

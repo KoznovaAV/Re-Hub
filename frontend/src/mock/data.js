@@ -21,8 +21,14 @@ export const users = {
 
 const periodIndex = (code) => periods.findIndex((item) => item.code === code);
 
+export function formatPeriodCode(code) {
+  const quarter = /^(\d{4})Q([1-4])$/.exec(code);
+  if (quarter) return `${["I", "II", "III", "IV"][Number(quarter[2])-1]} кв. ${quarter[1]}`;
+  return /^Y\d{4}$/.test(code) ? `${code.slice(1)} год` : code;
+}
+
 export function periodLabel(code) {
-  return periods.find((item) => item.code === code)?.label ?? code;
+  return periods.find((item) => item.code === code)?.label ?? formatPeriodCode(code);
 }
 
 export function formatDate(value) {
@@ -111,6 +117,8 @@ export function chartBucket(value, max) {
 }
 
 export const store = reactive({
+  session: false,
+  signedIn: false,
   live: false,
  actor: "admin",
  loading: false,
