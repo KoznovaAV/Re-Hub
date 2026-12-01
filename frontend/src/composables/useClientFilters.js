@@ -9,6 +9,13 @@ export function useClientFilters(clients, archiveGroup) {
   const tag = ref("all");
   const minShare = ref("0");
   const minUnsent = ref(0);
+  const maxUnsent = ref("");
+  const rangeError = computed(() => {
+    const min = Number(minUnsent.value || 0);
+    const max = maxUnsent.value === "" ? null : Number(maxUnsent.value);
+    if (!Number.isInteger(min) || min < 0 || (max !== null && (!Number.isInteger(max) || max < 0))) return "Укажите целое неотрицательное число документов.";
+    return max !== null && max < min ? "Верхняя граница должна быть не меньше нижней." : "";
+  });
   const callFilter = ref("all");
   const callListOnly = ref(false);
   const period = computed({ get: () => store.reportPeriod, set: value => { store.reportPeriod = value; } });
@@ -21,12 +28,14 @@ export function useClientFilters(clients, archiveGroup) {
   const tags = computed(() => ["all", ...new Set(clients.value.flatMap((item) => item.tags))]);
 
   const filtered = computed(() => {
+    if (rangeError.value) return [];
     const query = search.value.trim().toLowerCase();
     return clients.value
       .map((client) => ({ client, metrics: clientMetrics(client, period.value), calls: callSummary(client, period.value) }))
       .filter(({ client, metrics }) => {
         if (callListOnly.value && (client.owner || !eligibleForCall(client, period.value,store.periodDates?.[period.value]))) return false;
         if (Number(minUnsent.value) > 0 && (metrics.missing || metrics.unsent < Number(minUnsent.value))) return false;
+        if (maxUnsent.value !== "" && (metrics.missing || metrics.unsent > Number(maxUnsent.value))) return false;
         const calls = callSummary(client, period.value);
         if (callFilter.value === "none" && (calls.count || calls.unknownPeriod)) return false;
         if (callFilter.value === "called" && !calls.count) return false;
@@ -73,6 +82,7 @@ export function useClientFilters(clients, archiveGroup) {
     tag.value = "all";
     minShare.value = "0";
     minUnsent.value = 0;
+    maxUnsent.value = "";
     callFilter.value = "all";
     callListOnly.value = false;
     owner.value = "all";
@@ -81,5 +91,5 @@ export function useClientFilters(clients, archiveGroup) {
     sortDir.value = "asc";
   }
 
-  return { period, minUnsent, callFilter, callListOnly, search, stage, tag, minShare, owner, includeMissing, sortKey, sortDir, stages, tags, filtered, sortBy, reset };
+  return { period, minUnsent, maxUnsent, rangeError, callFilter, callListOnly, search, stage, tag, minShare, owner, includeMissing, sortKey, sortDir, stages, tags, filtered, sortBy, reset };
 }

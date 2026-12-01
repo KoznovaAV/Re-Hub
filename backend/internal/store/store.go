@@ -151,6 +151,10 @@ func (s *Store) ListClients(ctx context.Context, f ListFilters) ([]Client, int, 
 		args = append(args, f.MinUnsent)
 		where = append(where, fmt.Sprintf("latest.not_sent_docs >= $%d", len(args)))
 	}
+	if f.MaxUnsent != nil {
+		args = append(args, *f.MaxUnsent)
+		where = append(where, fmt.Sprintf("latest.not_sent_docs <= $%d", len(args)))
+	}
 	if f.CallList {
 		where = append(where, "c.stage <> 'Закрыт' AND latest.not_sent_docs > 0 AND latest.slice_date=(SELECT max(s2.slice_date) FROM slices s2 JOIN report_periods p2 ON p2.id=s2.period_id WHERE p2.label=latest.period_code) AND (COALESCE(latest.total_docs,prev.total_docs)>0 AND latest.not_sent_docs::numeric/COALESCE(latest.total_docs,prev.total_docs)>=0.05 OR c.joined_on BETWEEN CURRENT_DATE - INTERVAL '6 months' AND CURRENT_DATE OR EXISTS(SELECT 1 FROM client_tags nt WHERE nt.client_id=c.id AND nt.tag IN ('Новичок','newcomer')))")
 	}

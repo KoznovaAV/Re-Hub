@@ -74,9 +74,18 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 			Excluded:       data.Excluded != nil && *data.Excluded,
 			Active:         data.Active,
 			SourceRow:      row.Source.Row,
+			SourceSheet:    row.Source.Sheet,
+			SourceColumn: func() string {
+				if row.Source.Column != nil {
+					return *row.Source.Column
+				}
+				return ""
+			}(),
 		})
 	}
-	errorsList := convertParserErrors(result.Errors)
+	validRows, domainErrors := store.ValidateClientRows(rows)
+	rows = validRows
+	errorsList := append(convertParserErrors(result.Errors), domainErrors...)
 	if r.URL.Query().Get("preview") == "true" {
 		out := []map[string]any{}
 		created, updated := 0, 0

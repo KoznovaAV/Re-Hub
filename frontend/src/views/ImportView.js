@@ -95,12 +95,31 @@ export default defineComponent({
     async function confirm() {
       if (!canConfirm.value) return;
       loading.value = true;
-      if(store.live){
-       try{const r=await upload(pendingFile.value,tab.value,{date:snapshotDate.value,context:contextText.value,acceptPartial:acceptPartial.value});
-        const c=r.data.counters;result.value.errors=r.data.errors??[];result.value.importId=r.data.import_id;
-        doneSummary.value={created:c.created,updated:c.updated,accepted:c.rows_ok,errors:c.rows_errors};
-        await reloadWorkspace();step.value='done';pushToast('Импорт завершён','Принято строк: '+c.rows_ok+'. Ошибок: '+c.rows_errors);
-       }catch(e){pushToast('Импорт не выполнен',e.message,'error');}finally{loading.value=false;}return;
+      if (store.live) {
+        try {
+          const { data } = await upload(pendingFile.value, tab.value, {
+            date: snapshotDate.value, context: contextText.value, acceptPartial: acceptPartial.value,
+          });
+          const counters = data.counters;
+          result.value.errors = data.errors ?? [];
+          result.value.importId = data.import_id;
+          doneSummary.value = {
+            created: counters.created, updated: counters.updated,
+            accepted: counters.rows_ok, errors: counters.rows_errors,
+          };
+          step.value = "done";
+          pushToast("Импорт завершён", `Принято строк: ${counters.rows_ok}. Ошибок: ${counters.rows_errors}.`);
+          try {
+            await reloadWorkspace();
+          } catch (error) {
+            pushToast("Данные сохранены. Список не обновился", "Перезагрузите страницу. Повторно загружать файл не нужно.", "warning");
+          }
+        } catch (error) {
+          pushToast("Не удалось подтвердить импорт", error.message, "error");
+        } finally {
+          loading.value = false;
+        }
+        return;
       }
       const response =
         tab.value === "clients" ? await confirmClients(result.value) : await confirmSlice(result.value);
@@ -132,7 +151,7 @@ export default defineComponent({
         try {
           const actor = store.actor;
           const response = await fetch(`/api/v1/imports/${encodeURIComponent(importId)}/errors.csv`, {
-            headers: {
+            headers: store.session ? {} : {
               "X-Role": users[actor]?.role ?? "operator",
               "X-User-Id": actorIDs[actor],
             },

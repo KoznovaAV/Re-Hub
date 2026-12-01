@@ -28,7 +28,7 @@ func TestOpenAPIRoutesMatchHandlers(t *testing.T) {
   }
  }
  implemented := map[string]bool{}
- for _, file := range []string{"api.go", "../../cmd/api/main.go"} {
+ for _, file := range []string{"api.go", "session.go", "../../cmd/api/main.go"} {
   tree, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
   if err != nil { t.Fatal(err) }
   ast.Inspect(tree, func(node ast.Node) bool {

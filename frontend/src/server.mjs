@@ -46,15 +46,49 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://localhost");
   const pathname = url.pathname;
 
-  if (request.method === "GET" && pathname === "/app-config") return json(response,200,{live:process.env.REHUB_MODE!=="demo"});
- if(pathname.startsWith("/api/v1/")){
- try {
- const chunks=[];let size=0;for await(const chunk of request){size+=chunk.length;if(size>26*1024*1024)return json(response,413,{message:"Файл слишком большой"});chunks.push(chunk);}
- const headers={};for(const name of ["content-type","x-role","x-user-id"]){if(request.headers[name])headers[name]=request.headers[name];}
- const upstream=await fetch(new URL(pathname+url.search,backend),{method:request.method,headers,body:["GET","HEAD"].includes(request.method)?undefined:Buffer.concat(chunks),signal:AbortSignal.timeout(60000),redirect:"error"});
- return json(response,upstream.status,await upstream.json());
- }catch{return json(response,502,{message:"Сервер данных недоступен"});}
- }
+  const demo = process.env.REHUB_AUTH_MODE === "demo";
+  if (request.method === "GET" && pathname === "/app-config") {
+    return json(response, 200, { live: process.env.REHUB_MODE !== "demo", session: !demo });
+  }
+  if (pathname.startsWith("/api/v1/")) {
+    try {
+      const reading = ["GET", "HEAD"].includes(request.method);
+      const origin = request.headers.origin;
+      if (!reading && origin &&
+          (origin === "null" || new URL(origin).host !== request.headers.host)) {
+        return json(response, 403, { message: "Запрос с другого сайта отклонён" });
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (size > 26 * 1024 * 1024) return json(response, 413, { message: "Файл слишком большой" });
+        chunks.push(chunk);
+      }
+      const headers = {};
+      const forwarded = ["content-type", "sec-fetch-site", "cookie"];
+      if (demo) forwarded.push("x-role", "x-user-id");
+      for (const name of forwarded) {
+        if (request.headers[name]) headers[name] = request.headers[name];
+      }
+      const upstream = await fetch(new URL(pathname + url.search, backend), {
+        method: request.method, headers, body: reading ? undefined : Buffer.concat(chunks),
+        signal: AbortSignal.timeout(60000), redirect: "error",
+      });
+      const body = Buffer.from(await upstream.arrayBuffer());
+      const replyHeaders = { "Cache-Control": "no-store" };
+      for (const name of ["content-type", "content-disposition"]) {
+        const value = upstream.headers.get(name);
+        if (value) replyHeaders[name] = value;
+      }
+      const cookies = upstream.headers.getSetCookie();
+      if (cookies.length) replyHeaders["Set-Cookie"] = cookies;
+      response.writeHead(upstream.status, replyHeaders);
+      return response.end(body);
+    } catch {
+      return json(response, 502, { message: "Сервер данных недоступен" });
+    }
+  }
  if (request.method === "GET" && pathname === "/health") {
     return json(response, 200, { status: "ok", service: "frontend" });
   }
