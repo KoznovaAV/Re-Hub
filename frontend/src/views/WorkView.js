@@ -1,6 +1,8 @@
+import TablePager, { useTablePage } from '../components/TablePager.js';
+import UiIcon from '../components/UiIcon.js';
 import { callSummary } from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
-import { clientMetrics, formatDate } from "../mock/data.js";
+import { clientMetrics, formatDate, store, periodLabel } from "../mock/data.js";
 import { takeClient, takeOverClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
@@ -11,7 +13,7 @@ import UiTabs from "../components/UiTabs.js";
 
 export default defineComponent({
   name: "WorkView",
-  components: { UiCard, UiBadge, UiButton, UiEmpty, UiTabs },
+  components: { TablePager, UiIcon, UiCard, UiBadge, UiButton, UiEmpty, UiTabs },
   props: {
     clients: { type: Array, required: true },
     actor: { type: String, required: true },
@@ -27,10 +29,15 @@ export default defineComponent({
       { value: "free", label: "Свободные" },
     ];
 
-    const rows = computed(() => props.clients.map((client) => ({ client, metrics: clientMetrics(client) })));
+    const rows = computed(() => props.clients.map((client) => ({ client, metrics: clientMetrics(client,store.reportPeriod) })));
     const workRows = computed(() => rows.value.filter(({ client }) => Boolean(client.owner) && (tab.value !== "mine" || client.owner === props.actor)));
     const freeRows = computed(() => rows.value.filter(({ client, metrics }) => metrics.free && client.pool));
-    const current = computed(() => (tab.value === "work" ? workRows.value : freeRows.value));
+    const search = ref('');
+    const current = computed(() => {
+      const queue = tab.value === 'free' ? freeRows.value : workRows.value;
+      const query = search.value.trim().toLowerCase();
+      return query ? queue.filter(({client}) => [client.name,client.externalId,client.inn].some(value => String(value ?? '').toLowerCase().includes(query))) : queue;
+    });
 
     function lastInteraction(client) {
       return client.events[0]?.date ?? null;
@@ -59,12 +66,14 @@ export default defineComponent({
 
     return {
       tab,
-      tabs,
+      tabs:computed(() => isAdmin.value ? tabs.filter(item => item.value !== "mine") : tabs),
       loading,
       isAdmin,
       workRows,
       freeRows,
-      current,
+      ...useTablePage(current,[tab,search]), search, current, store, periodLabel,
+      mineCount:computed(() => props.clients.filter(c => c.owner===props.actor).length),
+      ownedCount:computed(() => props.clients.filter(c => c.owner).length),
       lastInteraction,
       lastCall,
       take,
@@ -73,15 +82,24 @@ export default defineComponent({
     };
   },
   template: `
-    <div class="page">
+    <main class="page work-page">
       <div class="page__header">
         <div class="page__header-copy">
           <h1>Работа с клиентами</h1>
-          <p class="page__subtitle">Клиенты в работе, последние взаимодействия и обещанные сроки.</p>
+          <p class="page__subtitle">{{ periodLabel(store.reportPeriod) }} · {{isAdmin ? "Очереди операторов" : "Ваши клиенты и общий пул"}}</p>
         </div>
-        <UiTabs v-model="tab" :tabs="tabs" />
+
       </div>
 
+      <div class="metrics-strip section">
+        <article class="metric"><span class="metric-icon lilac"><UiIcon name="work"/></span><span>{{isAdmin ? 'Закреплено за операторами' : 'Закреплено за вами'}}</span><b>{{isAdmin ? ownedCount : mineCount}}</b></article>
+        <article class="metric"><span class="metric-icon amber"><UiIcon name="inbox"/></span><span>Свободно в пуле</span><b>{{freeRows.length}}</b></article>
+        <article class="metric"><span class="metric-icon slate"><UiIcon name="clients"/></span><span>Доступно клиентов</span><b>{{clients.length}}</b></article>
+      </div>
+      <div class="queue-tabs"><UiTabs v-model="tab" :tabs="tabs"/>
+        <input v-model="search" class="input queue-search" type="search" aria-label="Поиск в очереди" placeholder="Название, ИНН или код КЦР"/>
+      </div>
+      <p v-if="search" class="slice-line" aria-live="polite">Найдено: {{current.length}}</p>
       <div v-if="tab !== 'free'" class="card">
         <div class="table-wrap">
           <table class="table table--wide table--compact">
@@ -97,10 +115,10 @@ export default defineComponent({
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in workRows" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
+              <tr v-for="row in visible" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
                 <td>
                   <div class="table__primary">{{ row.client.name }}</div>
-                  <div class="table__secondary mono">{{ row.client.externalId }} · {{ row.metrics.unsent }} / {{ row.metrics.total ?? '—' }}</div>
+                  <div class="table__secondary mono">{{ row.client.externalId }} · {{row.metrics.missing ? 'Нет среза' : row.metrics.unsent + ' / ' + (row.metrics.total ?? '—')}}</div>
                 </td>
                 <td>{{ row.metrics.ownerName }}</td>
                 <td>{{ lastInteraction(row.client) ? formatDate(lastInteraction(row.client)) : '—' }}</td>
@@ -122,8 +140,8 @@ export default defineComponent({
                   <UiButton v-else size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton>
                 </td>
               </tr>
-              <tr v-if="!workRows.length">
-                <td colspan="7"><UiEmpty icon="▤" title="Нет клиентов в работе" text="Возьмите клиента из свободного пула." /></td>
+              <tr v-if="!current.length">
+                <td colspan="7"><UiEmpty icon="▤" :title="search ? 'Совпадений нет' : 'Нет клиентов в работе'"  :text="search ? 'Измените запрос в поиске.' : isAdmin ? 'Здесь появятся закреплённые за операторами клиенты.' : 'Откройте вкладку «Свободные», чтобы взять клиента.'" /></td>
               </tr>
             </tbody>
           </table>
@@ -145,7 +163,7 @@ export default defineComponent({
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in freeRows" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
+              <tr v-for="row in visible" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
                 <td>
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary mono">{{ row.client.externalId }} · ИНН {{ row.client.inn }}</div>
@@ -160,13 +178,14 @@ export default defineComponent({
                   <UiButton v-else size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton>
                 </td>
               </tr>
-              <tr v-if="!freeRows.length">
-                <td colspan="7"><UiEmpty icon="✓" title="Свободных клиентов нет" text="Все клиенты закреплены." /></td>
+              <tr v-if="!current.length">
+                <td colspan="7"><UiEmpty icon="✓" :title="search ? 'Совпадений нет' : 'Свободных клиентов нет'" :text="search ? 'Измените запрос в поиске.' : 'Здесь появятся доступные для обзвона клиенты.'" /></td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
-    </div>
+      <TablePager v-model:page="page" :pages="pages" :total="current.length" :size="size"/>
+    </main>
   `,
 });
