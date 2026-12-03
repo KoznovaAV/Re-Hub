@@ -1,6 +1,8 @@
+import BrandMark from './components/BrandMark.js';
+import ThemeButton from './components/ThemeButton.js';
 import {reloadWorkspace,request} from "./composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
-import { store, clientMetrics, users } from "./mock/data.js";
+import { store, users } from "./mock/data.js";
 import { pushToast, dismissToast, toasts } from "./composables/useToast.js";
 import AppSidebar from "./components/AppSidebar.js";
 import AppTopbar from "./components/AppTopbar.js";
@@ -15,7 +17,7 @@ import ImportView from "./views/ImportView.js";
 export default defineComponent({
   name: "App",
   components: {
-    AppSidebar,
+    BrandMark, ThemeButton, AppSidebar,
     AppTopbar,
     UiToastStack,
     DashboardView,
@@ -32,13 +34,16 @@ export default defineComponent({
     const lastList = ref("clients");
     const archiveGroup = ref("all");
 
-    const actionCount = computed(
-      () =>
-        store.clients.filter((client) => {
-          const metrics = clientMetrics(client);
-          return !metrics.missing && client.stage !== "Закрыт" && (metrics.needsRepeat || metrics.overdue);
-        }).length,
-    );
+    function scrollTop() {
+      window.scrollTo({top:0, behavior:'instant'});
+    }
+    async function loadInitial() {
+      store.workspaceError = '';
+      store.initialLoad = true;
+      try { await reloadWorkspace(); }
+      catch(error) { store.workspaceError = error.message; }
+      finally { store.initialLoad = false; }
+    }
 
     const selectedClient = computed(() => store.clients.find((client) => client.id === selectedId.value) ?? null);
 
@@ -52,13 +57,13 @@ export default defineComponent({
       if (next === "clients" && group) archiveGroup.value = group;
       view.value = next;
       if (next !== "client") selectedId.value = "";
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollTop();
     }
 
     function openClient(id) {
       selectedId.value = id;
       view.value = "client";
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollTop();
     }
 
     async function setActor(value) {
@@ -100,7 +105,7 @@ export default defineComponent({
       actor,
       lastList,
       archiveGroup,
-      actionCount,
+      loadInitial,
       clientCount: computed(() => store.clients.length),
       selectedClient,
       navigate,
@@ -113,21 +118,25 @@ export default defineComponent({
   },
   template: `
     <main v-if="store.session && !store.signedIn" class="login-page">
-      <form class="login-form" @submit.prevent="signIn">
-        <h1>Вход в Re:Hub</h1>
-        <label>Логин <input v-model="login" required autocomplete="username"></label>
-        <label>Пароль <input v-model="password" type="password" required autocomplete="current-password"></label>
-        <p v-if="sessionError" role="alert">{{ sessionError }}</p>
-        <button class="btn btn--primary" :disabled="submitting">Войти</button>
-      </form>
+      <section class="login-card">
+        <div class="login-art" aria-hidden="true"></div>
+        <div class="login-content"><div class="login-brand"><BrandMark/><ThemeButton/></div>
+          <form class="login-form" @submit.prevent="signIn">
+            <h1>Вход в Re:Hub</h1><p class="page__subtitle">Рабочее пространство Контур КЦР</p>
+            <label>Логин<input v-model="login" class="input" required autocomplete="username"></label>
+            <label>Пароль<input v-model="password" class="input" type="password" required autocomplete="current-password"></label>
+            <p v-if="sessionError" class="field__error" role="alert">{{sessionError}}</p>
+            <button class="btn btn--primary" :disabled="submitting">{{submitting ? 'Входим…' : 'Войти'}}</button>
+          </form>
+        </div>
+      </section>
       <UiToastStack :toasts="toasts" @dismiss="dismissToast" />
     </main>
     <div v-else class="app">
- <div v-if="store.loading" role="status">Загрузка данных…</div>
+
       <AppSidebar
         :view="view"
         :actor="actor"
-        :action-count="actionCount"
         :client-count="clientCount"
         @navigate="navigate($event, 'all')"
       />
@@ -142,8 +151,11 @@ export default defineComponent({
           @navigate="navigate"
         />
         <p v-if="sessionError" role="alert">{{ sessionError }}</p>
+        <p v-if="store.loading && !store.initialLoad" class="load-notice" role="status">Обновляем данные…</p>
+        <div v-if="store.initialLoad" class="page" role="status">Загружаем рабочее пространство…</div>
+        <section v-else-if="store.workspaceError" class="page" role="alert"><h2>Не удалось загрузить данные</h2><p>{{store.workspaceError}}</p><button class="btn btn--secondary" @click="loadInitial">Повторить загрузку</button></section>
         <DashboardView
-          v-if="view === 'dashboard'"
+          v-else-if="view === 'dashboard'"
           :clients="store.clients"
           :actor="actor"
           @open-client="openClient"

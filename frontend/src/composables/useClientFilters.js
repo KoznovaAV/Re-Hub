@@ -27,16 +27,17 @@ export function useClientFilters(clients, archiveGroup) {
   const stages = computed(() => ["all", ...new Set(clients.value.map((item) => item.stage))]);
   const tags = computed(() => ["all", ...new Set(clients.value.flatMap((item) => item.tags))]);
 
+  const measured = computed(() => clients.value.map(client => ({
+    client, metrics:clientMetrics(client,period.value), calls:callSummary(client,period.value),
+  })));
   const filtered = computed(() => {
     if (rangeError.value) return [];
     const query = search.value.trim().toLowerCase();
-    return clients.value
-      .map((client) => ({ client, metrics: clientMetrics(client, period.value), calls: callSummary(client, period.value) }))
-      .filter(({ client, metrics }) => {
+    return measured.value
+      .filter(({ client, metrics, calls }) => {
         if (callListOnly.value && (client.owner || !eligibleForCall(client, period.value,store.periodDates?.[period.value]))) return false;
         if (Number(minUnsent.value) > 0 && (metrics.missing || metrics.unsent < Number(minUnsent.value))) return false;
         if (maxUnsent.value !== "" && (metrics.missing || metrics.unsent > Number(maxUnsent.value))) return false;
-        const calls = callSummary(client, period.value);
         if (callFilter.value === "none" && (calls.count || calls.unknownPeriod)) return false;
         if (callFilter.value === "called" && !calls.count) return false;
         if (query) {

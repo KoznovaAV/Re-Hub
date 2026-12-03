@@ -5,13 +5,13 @@ export let TODAY = "2026-11-18";
 export function setToday(value){TODAY=value;}
 export const LATEST_PERIOD = "2026Q3";
 
-export const periods = [
+export const periods = reactive([
   { code: "2025Q3", label: "III кв. 2025" },
   { code: "2025Q4", label: "IV кв. 2025" },
   { code: "2026Q1", label: "I кв. 2026" },
   { code: "2026Q2", label: "II кв. 2026" },
   { code: "2026Q3", label: "III кв. 2026" },
-];
+]);
 
 export const users = {
   admin: { id: "admin", name: "Администратор", short: "АД", role: "admin" },
@@ -31,11 +31,13 @@ export function periodLabel(code) {
   return periods.find((item) => item.code === code)?.label ?? formatPeriodCode(code);
 }
 
+const dateFormat = new Intl.DateTimeFormat('ru-RU', {day:'2-digit', month:'2-digit', year:'numeric'});
+
 export function formatDate(value) {
   if (!value) return "—";
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+  return dateFormat.format(date);
 }
 
 export function formatShortDate(value) {

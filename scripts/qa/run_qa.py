@@ -18,7 +18,7 @@ import os
 import secrets
 import sys
 import uuid
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -42,7 +42,7 @@ ADMIN = "00000000-0000-0000-0000-000000000001"
 OPERATOR_1 = "00000000-0000-0000-0000-000000000002"
 OPERATOR_2 = "00000000-0000-0000-0000-000000000003"
 PERIOD = "2026Q3"
-TODAY = date.today()
+TODAY = datetime.now(timezone.utc).date()
 FUTURE = (TODAY + timedelta(days=7)).isoformat()
 PAST = (TODAY - timedelta(days=1)).isoformat()
 

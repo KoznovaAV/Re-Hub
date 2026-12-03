@@ -1,3 +1,4 @@
+import TablePager, { useTablePage } from '../components/TablePager.js';
 import {clientTypeOptions,clientTypeText} from "../composables/client-types.mjs";
 import { visibleSelection, csvCell } from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref, watch } from "vue";
@@ -14,7 +15,7 @@ import UiSelect from "../components/UiSelect.js";
 
 export default defineComponent({
   name: "ClientsView",
-  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
+  components: { TablePager, UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
   props: {
     clients: { type: Array, required: true },
     actor: { type: String, required: true },
@@ -38,7 +39,7 @@ export default defineComponent({
     const loading = reactive({});
     watch(filters.filtered, rows => { selected.value = visibleSelection(selected.value, rows); });
     const sliceDate=computed(()=>store.periodDates[filters.period.value]??props.clients.flatMap(c=>c.history).filter(h=>h.period===filters.period.value).map(h=>h.date).filter(Boolean).sort().at(-1)??null);
-    const periodOptions = periods.map(p => ({value:p.code,label:p.label}));
+    const periodOptions = computed(() => periods.map(p => ({value:p.code,label:p.label})));
     const callOptions = [{value:"all",label:"Все звонки"},{value:"none",label:"Не звонили в периоде"},{value:"called",label:"Звонили в периоде"}];
     function exportList() {
       const rows = [["Код КЦР","Клиент","Период","Не передано","Звонков"],...filters.filtered.value.map(({client,metrics,calls}) => [client.externalId,client.name,filters.period.value,metrics.missing ? "Нет среза" : metrics.unsent,calls.count])];
@@ -87,8 +88,12 @@ export default defineComponent({
       else pushToast("Клиент недоступен", result.message, "error");
     }
 
+    const pooling = ref(false);
     async function pool() {
+      if(pooling.value) return;
+      pooling.value=true;
       const result = await addToPool(selected.value,props.actor);
+      pooling.value=false;
       if (result.ok) {
         pushToast("Добавлено в пул", `${result.changed} клиентов доступны для обзвона.`);
         selected.value = [];
@@ -105,6 +110,7 @@ export default defineComponent({
 
     return {
       ...filters,
+      ...useTablePage(filters.filtered, filters.filtered),
       periodOptions, callOptions, exportList,sliceDate,periodLabel,clientTypeText,
       archiveGroup,
       archiveOptions,
@@ -120,18 +126,18 @@ export default defineComponent({
       toggleAll,
       toggle,
       take,
-      pool,
+      pool, pooling,
       badgeTone,
       formatDate,
       meterClass,
     };
   },
   template: `
-    <div class="page">
+    <div class="page clients-page">
       <div class="page__header">
         <div class="page__header-copy">
           <h1>Клиенты</h1>
-          <p class="page__subtitle">Поиск по ИНН или коду КЦР, фильтры по доле, этапу и типу. Список собирается без Excel.</p>
+          <p class="page__subtitle">Отбор клиентов и подготовка списка для операторов.</p>
         </div>
         <div class="row">
           <UiButton variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
@@ -139,7 +145,7 @@ export default defineComponent({
         </div>
       </div>
 
-      <p class="section" aria-live="polite"><strong>Период: {{ periodLabel(period) }}. Срез: {{ sliceDate ? formatDate(sliceDate) : 'нет загруженных данных' }}.</strong></p>
+      <p class="slice-line" aria-live="polite"><strong>Период: {{ periodLabel(period) }}. Срез: {{ sliceDate ? formatDate(sliceDate) : 'нет загруженных данных' }}.</strong></p>
       <UiCard class="section">
         <div class="grid grid--4">
           <UiSelect v-model="period" :options="periodOptions" label="Период документов" />
@@ -147,7 +153,7 @@ export default defineComponent({
           <label class="field"><span class="field__label">Не передано документов до</span><input v-model="maxUnsent" class="input" type="number" min="0" step="1" placeholder="Без ограничения" /></label>
           <UiSelect v-model="callFilter" :options="callOptions" label="История обзвона" />
           <div class="search">
-            <span class="search__icon">⌕</span>
+
             <UiInput v-model="search" label="Поиск" placeholder="Название, ИНН или код КЦР" />
           </div>
           <UiSelect v-model="minShare" :options="shareOptions" label="Доля долга" />
@@ -158,7 +164,7 @@ export default defineComponent({
         <div class="row row--wrap row--between filters-actions">
           <div class="row row--wrap">
             <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />
-            <UiSelect v-model="owner" :options="ownerOptions" />
+            <UiSelect v-model="owner" :options="ownerOptions" label="Ответственный" />
             <label class="row small muted">
               <input v-model="includeMissing" type="checkbox" />
               Показывать клиентов без наблюдения
@@ -168,7 +174,7 @@ export default defineComponent({
             <label><input v-model="callListOnly" type="checkbox" /> Только кандидаты на обзвон</label>
             <UiButton size="sm" variant="secondary" :disabled="!filtered.length" @click="exportList">Выгрузить список CSV</UiButton>
             <span class="small muted">Найдено: {{ filtered.length }}</span>
-            <UiButton size="sm" variant="secondary" :disabled="!selected.length" @click="pool">Добавить в пул ({{ selected.length }})</UiButton>
+            <UiButton size="sm" variant="secondary" :loading="pooling" :disabled="!selected.length" @click="pool">Добавить в пул ({{ selected.length }})</UiButton>
           </div>
         </div>
       </UiCard>
@@ -205,7 +211,7 @@ export default defineComponent({
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in filtered" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
+              <tr v-for="row in visible" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
                 <td @click.stop><input type="checkbox" :checked="selected.includes(row.client.id)" :aria-label="'Выбрать ' + row.client.name" @change="toggle(row.client.id)" /></td>
                 <td class="mono">{{ row.client.externalId }}</td>
                 <td>
@@ -247,13 +253,14 @@ export default defineComponent({
               <tr v-if="!filtered.length">
                 <td colspan="10">
                   <UiEmpty icon="⌕" title="Клиенты не найдены" text="Измените запрос или сбросьте фильтры.">
-                    <UiButton size="sm" variant="secondary" @click="reset">Сбросить фильтры</UiButton>
+                    <UiButton size="sm" variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
                   </UiEmpty>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        <TablePager v-model:page="page" :pages="pages" :total="filtered.length" :size="size"/>
       </div>
     </div>
   `,

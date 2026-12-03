@@ -231,7 +231,7 @@ export default defineComponent({
         <div class="callout__icon">!</div>
         <div>
           <div class="callout__title">Клиента нет в последнем срезе</div>
-          <div>Последний известный срез: {{ metrics.last ? periodLabel(metrics.last.period) : '—' }}, {{ metrics.unsent }} из {{ metrics.total }}. Клиент не удалён и не попадает в автоматический список. Отсутствие в выгрузке не означает отсутствие долга — правило В-30 требует уточнения.</div>
+          <div>Последний известный срез: {{ metrics.last ? periodLabel(metrics.last.period) : '—' }}, {{ metrics.unsent }} из {{ metrics.total }}. Клиент не удалён и не попадает в автоматический список. При следующем импорте проверьте, появился ли клиент в срезе.</div>
         </div>
       </div>
 
@@ -247,7 +247,7 @@ export default defineComponent({
         <div class="callout__icon">↻</div>
         <div>
           <div class="callout__title">Повторный цикл</div>
-          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? users[client.previousOwner].name : '—' }}. Предположение В-29: предлагать прежнего оператора и пометку о прошлой претензии; в макете показаны оба признака.</div>
+          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? users[client.previousOwner].name : '—' }}.</div>
         </div>
       </div>
 
@@ -344,7 +344,7 @@ export default defineComponent({
             <UiEmpty v-if="!claims.length && !sanctions.length" icon="✓" title="Претензий нет" text="История претензий и санкций пуста." />
           </UiCard>
 
-          <UiCard title="Что важно знать" soft>
+          <UiCard v-if="client.previousClaim || metrics.overdue || metrics.missing || metrics.inherited" title="Что важно знать" soft>
             <div class="stack stack--sm small">
               <div v-if="client.previousClaim" class="callout callout--warning">
                 <div class="callout__icon">!</div>

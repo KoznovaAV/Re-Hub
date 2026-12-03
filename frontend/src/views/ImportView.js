@@ -1,3 +1,5 @@
+import TablePager, { useTablePage } from '../components/TablePager.js';
+import UiIcon from '../components/UiIcon.js';
 import {buildErrorsCsv} from "../composables/import-errors.mjs";
 import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
@@ -13,7 +15,7 @@ import UiEmpty from "../components/UiEmpty.js";
 
 export default defineComponent({
   name: "ImportView",
-  components: { UiCard, UiBadge, UiButton, UiStat, UiTabs, UiEmpty },
+  components: { TablePager, UiIcon, UiCard, UiBadge, UiButton, UiStat, UiTabs, UiEmpty },
   props: { actor: { type: String, required: true } },
   emits: ["navigate", "open-client"],
   setup(props, { emit }) {
@@ -23,6 +25,10 @@ export default defineComponent({
     const result = ref(null);
     const doneSummary = ref(null);
     const loading = ref(false);
+    const previewRows = computed(() => result.value?.rows ?? []);
+    const errorRows = computed(() => result.value?.errors ?? []);
+    const { visible:visibleRows, page:rowPage, pages:rowPages, size } = useTablePage(previewRows,result);
+    const { visible:visibleErrors, page:errorPage, pages:errorPages } = useTablePage(errorRows,result);
     const dragOver = ref(false);
     const fileInput = ref(null);
     const isAdmin = computed(() => props.actor === "admin");
@@ -188,6 +194,7 @@ export default defineComponent({
     }
 
     return {
+      visibleRows, rowPage, rowPages, visibleErrors, errorPage, errorPages, size,
       tab,live,store,snapshotDate,contextText,
       step,
       result,
@@ -250,7 +257,7 @@ export default defineComponent({
                 @dragleave.prevent="dragOver = false"
                 @drop.prevent="onDrop"
               >
-                <div class="dropzone__icon">⇪</div>
+                <div class="dropzone__icon"><UiIcon name="import"/></div>
                 <div class="dropzone__title">Перетащите XLSX сюда</div>
                 <div class="dropzone__text">{{ live ? "Файл будет проверен перед сохранением." : "Демонстрация на подготовленных данных. Изменения сбрасываются при перезагрузке." }}</div>
                 <div class="row dropzone__actions">
@@ -278,11 +285,12 @@ export default defineComponent({
                 </div>
               </div>
               <div class="stack stack--sm section">
-                <div v-for="error in result.errors" :key="error.row" class="row row--between">
+                <div v-for="(error,index) in visibleErrors" :key="index" class="row row--between">
                   <span>Строка {{ error.row }}, колонка {{ error.column }}</span>
                   <UiBadge tone="danger">{{ error.code }}</UiBadge>
                 </div>
               </div>
+              <TablePager v-model:page="errorPage" :pages="errorPages" :total="result.errors.length" :size="size"/>
               <template #footer>
                 <UiButton variant="secondary" @click="reset">Выбрать другой файл</UiButton>
                 <UiButton variant="primary" @click="downloadErrors">Скачать проблемные строки</UiButton>
@@ -323,7 +331,7 @@ export default defineComponent({
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="row in result.rows" :key="row.row">
+                    <tr v-for="(row,index) in visibleRows" :key="index">
                       <td class="mono">{{ row.row }}</td>
                       <td class="mono">{{ row.externalId }}</td>
                       <td>
@@ -342,6 +350,7 @@ export default defineComponent({
                 </table>
               </div>
 
+              <TablePager v-model:page="rowPage" :pages="rowPages" :total="result.rows?.length ?? 0" :size="size"/>
               <label v-if="result.errors.length" class="row section"><input v-model="acceptPartial" type="checkbox" /> Принимаю только корректные строки; ошибочные будут пропущены</label>
               <div v-if="result.errors.length" class="section">
                 <div class="section__header">
@@ -352,7 +361,7 @@ export default defineComponent({
                   <table class="table">
                     <thead><tr><th>Строка</th><th>Колонка</th><th>Код</th><th>Причина</th></tr></thead>
                     <tbody>
-                      <tr v-for="error in result.errors" :key="error.row + error.code">
+                      <tr v-for="(error,index) in visibleErrors" :key="index">
                         <td class="mono">{{ error.row }}</td>
                         <td>{{ error.column }}</td>
                         <td><UiBadge tone="danger">{{ error.code }}</UiBadge></td>
@@ -363,6 +372,7 @@ export default defineComponent({
                 </div>
               </div>
 
+              <TablePager v-model:page="errorPage" :pages="errorPages" :total="result.errors.length" :size="size"/>
               <template #footer>
                 <UiButton variant="secondary" @click="reset">Отменить</UiButton>
                 <UiButton variant="primary" :loading="loading" :disabled="!canConfirm" @click="confirm">Подтвердить импорт</UiButton>

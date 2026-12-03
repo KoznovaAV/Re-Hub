@@ -1,3 +1,4 @@
+import { markRaw } from 'vue';
 import { store, periods, users, formatPeriodCode } from '../mock/data.js';
 
 export const actorIDs={admin:'00000000-0000-0000-0000-000000000001','operator-a':'00000000-0000-0000-0000-000000000002','operator-b':'00000000-0000-0000-0000-000000000003'};
@@ -37,7 +38,8 @@ export async function reloadWorkspace(){
   if(token!==generation)return;
   periods.splice(0,periods.length,...(p.data??[]).map(v=>({code:v.code,label:formatPeriodCode(v.code)})));
   store.periodDates={};for(const slice of s.data??[]){const date=day(slice.slice_date);if(date>(store.periodDates[slice.period_code]??''))store.periodDates[slice.period_code]=date;}
-  store.clients=items;
+  // Live mutations replace this snapshot after the server commits.
+  store.clients=markRaw(items);
   store.importLog=(s.data??[]).map(v=>({id:v.id,date:day(v.slice_date),kind:'Срез',file:v.file_name,accepted:v.rows,errors:0}));
   if(!periods.some(v=>v.code===store.reportPeriod))store.reportPeriod=periods.at(-1)?.code??'';
  }finally{if(token===generation)store.loading=false;}

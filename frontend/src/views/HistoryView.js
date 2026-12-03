@@ -1,51 +1,22 @@
 import { computed, defineComponent } from "vue";
-import { chartBucket, clientMetrics, formatDate, periods } from "../mock/data.js";
+import { clientMetrics, formatDate, store } from "../mock/data.js";
 import UiCard from "../components/UiCard.js";
 import UiStat from "../components/UiStat.js";
 import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
 import UiEmpty from "../components/UiEmpty.js";
 
-const periodIndex = (code) => periods.findIndex((item) => item.code === code);
+import { periodSeries } from '../composables/period-summary.js';
+import PeriodChart from '../components/PeriodChart.js';
+import TablePager, { useTablePage } from '../components/TablePager.js';
 
 export default defineComponent({
   name: "HistoryView",
-  components: { UiCard, UiStat, UiBadge, UiButton, UiEmpty },
+  components: { PeriodChart, TablePager, UiCard, UiStat, UiBadge, UiButton, UiEmpty },
   props: { clients: { type: Array, required: true } },
   emits: ["open-client", "navigate"],
   setup(props) {
-    const slices = computed(() => {
-      const data = [];
-      let previousUnsent = null;
-      for (const period of periods) {
-        let plan = 0;
-        let unsent = 0;
-        let clients = 0;
-        let date = null;
-        for (const client of props.clients) {
-          const metrics=clientMetrics(client,period.code);
-          if(metrics.missing||metrics.last?.period!==period.code)continue;
-          plan+=metrics.total??0;
-          unsent+=metrics.unsent;
-          clients+=1;
-          if(!date||metrics.last.date>date)date=metrics.last.date;
-        }
-        if (!clients) continue;
-        const share = plan ? Math.round((unsent / plan) * 100) : null;
-        data.push({
-          ...period,
-          plan,
-          unsent,
-          clients,
-          date,
-          share,
-          delta: previousUnsent == null ? null : unsent - previousUnsent,
-        });
-        previousUnsent = unsent;
-      }
-      const max = Math.max(...data.map((item) => item.unsent), 1);
-      return data.map((item) => ({ ...item, height: chartBucket(item.unsent, max) }));
-    });
+    const slices = computed(() => periodSeries(props.clients));
 
     const latest = computed(() => slices.value[slices.value.length - 1] ?? null);
     const previous = computed(() => slices.value[slices.value.length - 2] ?? null);
@@ -58,7 +29,7 @@ export default defineComponent({
         .sort((a, b) => Math.abs(b.metrics.delta) - Math.abs(a.metrics.delta)),
     );
 
-    return { slices, latest, previous, totalDelta, changes, formatDate };
+    return { ...useTablePage(changes), store, slices, latest, previous, totalDelta, changes, formatDate };
   },
   template: `
     <div class="page">
@@ -66,7 +37,7 @@ export default defineComponent({
         <div class="page__header-copy">
           <div class="row">
             <h1>История и аналитика</h1>
-            <UiBadge tone="info" dot>Тестовые данные</UiBadge>
+            <UiBadge v-if="!store.live" tone="info">Демонстрация</UiBadge>
           </div>
           <p class="page__subtitle">Загруженные срезы, динамика передачи документов и изменения по клиентам.</p>
         </div>
@@ -85,18 +56,7 @@ export default defineComponent({
       </div>
 
       <div class="grid grid--2 section">
-        <UiCard title="Динамика по периодам" subtitle="Сумма не переданных документов">
-          <div class="chart">
-            <div v-for="item in slices" :key="item.code" class="chart__column">
-              <div class="chart__value">{{ item.unsent }}</div>
-              <div class="chart__track">
-                <div class="chart__bar" :class="'chart__bar--' + item.height"></div>
-              </div>
-              <div class="chart__label">{{ item.label }}</div>
-              <div class="chart__caption">{{ item.share == null ? '—' : item.share + '%' }}</div>
-            </div>
-          </div>
-        </UiCard>
+        <PeriodChart :series="slices" />
 
         <UiCard title="Сравнение срезов" subtitle="Текущий и предыдущий">
           <div v-if="latest && previous" class="stack">
@@ -156,7 +116,7 @@ export default defineComponent({
               <tr><th>Клиент</th><th>Прошлый срез</th><th>Текущий срез</th><th>Изменение</th><th>Динамика</th><th></th></tr>
             </thead>
             <tbody>
-              <tr v-for="row in changes" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
+              <tr v-for="row in visible" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
                 <td>
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary mono">{{ row.client.externalId }}</div>
@@ -175,6 +135,7 @@ export default defineComponent({
             </tbody>
           </table>
         </div>
+        <TablePager v-model:page="page" :pages="pages" :total="changes.length" :size="size"/>
       </UiCard>
     </div>
   `,
