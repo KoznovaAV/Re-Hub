@@ -9,8 +9,8 @@ const links = [
 ];
 export default {
   components: { BrandMark, UiIcon },
-  props: { busy:Boolean, view: String, actor: String, clientCount: Number },
-  emits: ['navigate', 'assist'],
+  props: { view: String, actor: String, clientCount: Number },
+  emits: ['navigate'],
   setup(props,{emit}) {
     const menuOpen=ref(false);
     function navigate(id) {menuOpen.value=false; emit('navigate',id);}
@@ -26,7 +26,6 @@ export default {
           <UiIcon :name="id"/><span>{{ label }}</span><span v-if="id==='clients'" class="nav-item__count">{{ clientCount }}</span>
         </button>
       </nav>
-      <div class="side-tools"><button class="nav-item" :disabled="busy" @click="$emit('assist')"><UiIcon name="assistant"/>Ассистент</button></div>
       <div class="sidebar__footer"><span class="workspace-symbol">К</span><div><strong>Контур КЦР</strong><small>{{store.live ? 'Рабочее пространство' : 'Демонстрационный режим'}}</small></div></div>
     </aside>`,
 };
