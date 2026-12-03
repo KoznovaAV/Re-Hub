@@ -1,6 +1,5 @@
 import BrandMark from './components/BrandMark.js';
 import ThemeButton from './components/ThemeButton.js';
-import AssistantPanel from './components/AssistantPanel.js';
 import {reloadWorkspace,request} from "./composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { store, users } from "./mock/data.js";
@@ -18,7 +17,7 @@ import ImportView from "./views/ImportView.js";
 export default defineComponent({
   name: "App",
   components: {
-    BrandMark, ThemeButton, AssistantPanel, AppSidebar,
+    BrandMark, ThemeButton, AppSidebar,
     AppTopbar,
     UiToastStack,
     DashboardView,
@@ -35,12 +34,8 @@ export default defineComponent({
     const lastList = ref("clients");
     const archiveGroup = ref("all");
 
-    const assistantOpen = ref(false);
     function scrollTop() {
       window.scrollTo({top:0, behavior:'instant'});
-    }
-    function assist() {
-      if (!store.workspaceError && !store.initialLoad) assistantOpen.value = !assistantOpen.value;
     }
     async function loadInitial() {
       store.workspaceError = '';
@@ -66,14 +61,12 @@ export default defineComponent({
     }
 
     function openClient(id) {
-      assistantOpen.value = false;
       selectedId.value = id;
       view.value = "client";
       scrollTop();
     }
 
     async function setActor(value) {
- assistantOpen.value=false;
  store.actor=value;
  if(store.live){store.clients=[];try{await reloadWorkspace();}catch(e){pushToast("Не удалось загрузить данные",e.message,"error");}}
       actor.value = value;
@@ -112,7 +105,7 @@ export default defineComponent({
       actor,
       lastList,
       archiveGroup,
-      assistantOpen, assist, loadInitial,
+      loadInitial,
       clientCount: computed(() => store.clients.length),
       selectedClient,
       navigate,
@@ -142,21 +135,17 @@ export default defineComponent({
     <div v-else class="app">
 
       <AppSidebar
-        :busy="store.initialLoad || Boolean(store.workspaceError)"
         :view="view"
         :actor="actor"
-        @assist="assist"
         :client-count="clientCount"
         @navigate="navigate($event, 'all')"
       />
       <div class="app__main">
         <AppTopbar
-          :busy="store.initialLoad || Boolean(store.workspaceError)"
           :view="view"
           :client-name="selectedClient ? selectedClient.name : ''"
           :actor="actor"
           :session="store.session"
-          @assist="assist"
           @logout="signOut"
           @update:actor="setActor"
           @navigate="navigate"
@@ -208,7 +197,6 @@ export default defineComponent({
           @open-client="openClient"
         />
       </div>
-      <AssistantPanel v-if="assistantOpen" :key="actor" :actor="actor" @close="assistantOpen=false" @open-client="openClient"/>
       <UiToastStack :toasts="toasts" @dismiss="dismissToast" />
     </div>
   `,
