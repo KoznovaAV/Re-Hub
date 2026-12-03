@@ -1,56 +1,31 @@
-import { store } from "../mock/data.js";
-import { computed, defineComponent } from "vue";
-import { users } from "../mock/data.js";
+import { computed, ref } from 'vue';
+import { store } from '../mock/data.js';
+import BrandMark from './BrandMark.js';
+import UiIcon from './UiIcon.js';
 
-export default defineComponent({
-  name: "AppSidebar",
-  props: {
-    view: { type: String, required: true },
-    actor: { type: String, required: true },
-    actionCount: { type: Number, default: 0 },
-    clientCount: { type: Number, default: 0 },
-  },
-  emits: ["navigate"],
-  setup(props) {
-    const isAdmin = computed(() => props.actor === "admin");
-    const items = computed(() => [
-      { id: "dashboard", label: "Главная", icon: "⌂", count: 0 },
-      { id: "clients", label: "Клиенты", icon: "▤", count: props.clientCount },
-      { id: "work", label: "Работа с клиентами", icon: "☎", count: props.actionCount },
-      ...(isAdmin.value ? [{ id: "import", label: "Импорт данных", icon: "⇪", count: 0 }] : []),
-      { id: "history", label: "История и аналитика", icon: "◔", count: 0 },
-    ].filter(item => isAdmin.value || item.id === "work"));
-    return { items, users,store };
+const links = [
+  ['dashboard', 'Главная'], ['clients', 'Клиенты'], ['work', 'Работа с клиентами'],
+  ['history', 'История и аналитика'], ['import', 'Импорт данных'],
+];
+export default {
+  components: { BrandMark, UiIcon },
+  props: { view: String, actor: String, clientCount: Number },
+  emits: ['navigate'],
+  setup(props,{emit}) {
+    const menuOpen=ref(false);
+    function navigate(id) {menuOpen.value=false; emit('navigate',id);}
+    return { menuOpen, navigate, store, items: computed(() => links.filter(([id]) => props.actor === 'admin' || id === 'work')) };
   },
   template: `
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand__mark">К</div>
-        <div>
-          <div class="brand__name">Контур</div>
-          <div class="brand__caption">Контроль документов</div>
-        </div>
-      </div>
-
+      <div class="brand"><BrandMark /><button class="mobile-menu" aria-controls="primary-nav" :aria-expanded="menuOpen" @click="menuOpen=!menuOpen"><UiIcon :name="menuOpen ? 'close' : 'list'"/>Разделы</button></div>
       <div class="sidebar__label">Рабочее пространство</div>
-      <nav class="sidebar__nav">
-        <button
-          v-for="item in items"
-          :key="item.id"
-          type="button"
-          :class="['nav-item', view === item.id ? 'is-active' : '']"
-          @click="$emit('navigate', item.id)"
-        >
-          <span class="nav-item__icon" aria-hidden="true">{{ item.icon }}</span>
-          <span>{{ item.label }}</span>
-          <span v-if="item.count" class="nav-item__count">{{ item.count }}</span>
+      <nav id="primary-nav" class="sidebar__nav" :class="{'menu-open':menuOpen}" aria-label="Основная навигация">
+        <button v-for="[id, label] in items" :key="id" class="nav-item" :class="{'is-active':view===id}"
+          :aria-current="view === id ? 'page' : null" @click="navigate(id)">
+          <UiIcon :name="id"/><span>{{ label }}</span><span v-if="id==='clients'" class="nav-item__count">{{ clientCount }}</span>
         </button>
       </nav>
-
-      <div class="sidebar__footer">
-        <div class="sidebar__footer-title">{{ users[actor].name }}</div>
-        <div class="sidebar__footer-text">{{ store.live ? "Рабочие данные. Изменения сохраняются." : "Демонстрация. Изменения сбрасываются при перезагрузке." }}</div>
-      </div>
-    </aside>
-  `,
-});
+      <div class="sidebar__footer"><span class="workspace-symbol">К</span><div><strong>Контур КЦР</strong><small>{{store.live ? 'Рабочее пространство' : 'Демонстрационный режим'}}</small></div></div>
+    </aside>`,
+};
