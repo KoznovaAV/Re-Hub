@@ -21,9 +21,11 @@ const sessionCookie = "rehub_session"
 const sessionLifetime = 8 * time.Hour
 
 type sessionIdentity struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Role     string `json:"role"`
+	ID                 string `json:"id"`
+	Username           string `json:"username"`
+	Role               string `json:"role"`
+	Name               string `json:"display_name"`
+	MustChangePassword bool   `json:"must_change_password"`
 }
 
 type identityKey struct{}
@@ -45,21 +47,32 @@ func validPassword(password, hash string) bool {
 	return subtle.ConstantTimeCompare(passwordKey(password, salt), expected) == 1
 }
 
-// SetPassword provisions an existing account and revokes its sessions.
-func SetPassword(ctx context.Context, pool *pgxpool.Pool, username, password string) error {
+var errPasswordLength = errors.New("password must be 12–256 bytes")
+
+func hashPassword(password string) (string, error) {
 	if len(password) < 12 || len(password) > 256 {
-		return errors.New("password must be 12–256 bytes")
+		return "", errPasswordLength
 	}
 	salt := make([]byte, 16)
-	rand.Read(salt)
-	hash := base64.RawStdEncoding.EncodeToString(append(salt, passwordKey(password, salt)...))
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	return base64.RawStdEncoding.EncodeToString(append(salt, passwordKey(password, salt)...)), nil
+}
+
+// SetPassword provisions an existing account and revokes its sessions.
+func SetPassword(ctx context.Context, pool *pgxpool.Pool, username, password string) error {
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	var id string
-	if err := tx.QueryRow(ctx, "UPDATE users SET password_hash=$1 WHERE username=$2 RETURNING id::text", hash, username).Scan(&id); err != nil {
+	if err := tx.QueryRow(ctx, "UPDATE users SET password_hash=$1, must_change_password=false WHERE username=$2 AND disabled_at IS NULL RETURNING id::text", hash, username).Scan(&id); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM user_sessions WHERE user_id=$1", id); err != nil {
@@ -103,7 +116,7 @@ func (s *Sessions) login(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var hash string
 	var user sessionIdentity
-	err := s.Pool.QueryRow(ctx, "SELECT id::text, username, role, password_hash FROM users WHERE username=$1", strings.TrimSpace(form.Username)).Scan(&user.ID, &user.Username, &user.Role, &hash)
+	err := s.Pool.QueryRow(ctx, "SELECT id::text, username, role, display_name, must_change_password, password_hash FROM users WHERE username=$1 AND disabled_at IS NULL", strings.TrimSpace(form.Username)).Scan(&user.ID, &user.Username, &user.Role, &user.Name, &user.MustChangePassword, &hash)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, 503, "DB_UNAVAILABLE", "Вход временно недоступен")
 		return
@@ -119,7 +132,7 @@ func (s *Sessions) login(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 	var current string
-	if err := tx.QueryRow(ctx, "SELECT password_hash FROM users WHERE id=$1 FOR UPDATE", user.ID).Scan(&current); err != nil || current != hash {
+	if err := tx.QueryRow(ctx, "SELECT password_hash FROM users WHERE id=$1 AND disabled_at IS NULL FOR UPDATE", user.ID).Scan(&current); err != nil || current != hash {
 		writeError(w, 401, "INVALID_CREDENTIALS", "Повторите вход")
 		return
 	}
@@ -164,6 +177,10 @@ func (s *Sessions) Protect(next http.Handler) http.Handler {
 	endpoints := http.NewServeMux()
 	endpoints.HandleFunc("POST /api/v1/session/login", s.login)
 	endpoints.HandleFunc("POST /api/v1/session/logout", s.logout)
+	endpoints.HandleFunc("POST /api/v1/session/password", s.changePassword)
+	endpoints.HandleFunc("GET /api/v1/operators", s.listOperators)
+	endpoints.HandleFunc("POST /api/v1/operators", s.createOperator)
+	endpoints.HandleFunc("POST /api/v1/operators/{id}/disable", s.disableOperator)
 	endpoints.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, r.Context().Value(identityKey{}))
 	})
@@ -181,8 +198,8 @@ func (s *Sessions) Protect(next http.Handler) http.Handler {
 		var user sessionIdentity
 		err := pgx.ErrNoRows
 		if ok {
-			err = s.Pool.QueryRow(r.Context(), `SELECT u.id::text, u.username, u.role FROM user_sessions s
-    JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()`, digest[:]).Scan(&user.ID, &user.Username, &user.Role)
+			err = s.Pool.QueryRow(r.Context(), `SELECT u.id::text, u.username, u.role, u.display_name, u.must_change_password FROM user_sessions s
+    JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.disabled_at IS NULL`, digest[:]).Scan(&user.ID, &user.Username, &user.Role, &user.Name, &user.MustChangePassword)
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, 401, "SESSION_REQUIRED", "Войдите в систему")
@@ -190,6 +207,10 @@ func (s *Sessions) Protect(next http.Handler) http.Handler {
 		}
 		if err != nil {
 			writeError(w, 503, "DB_UNAVAILABLE", "Не удалось проверить сеанс")
+			return
+		}
+		if user.MustChangePassword && pattern != "GET /api/v1/session" && pattern != "POST /api/v1/session/password" {
+			writeError(w, 403, "PASSWORD_CHANGE_REQUIRED", "Задайте новый пароль перед началом работы")
 			return
 		}
 		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, user))

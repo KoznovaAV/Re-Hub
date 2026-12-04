@@ -91,7 +91,7 @@ type NewClientData struct {
 	ExternalID     string
 	Name           string
 	Tags           []string
-	Excluded       bool
+	Excluded       *bool
 	Active         *bool
 	SourceRow      int
 	SourceSheet    string

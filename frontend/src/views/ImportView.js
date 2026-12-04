@@ -4,7 +4,7 @@ import {buildErrorsCsv} from "../composables/import-errors.mjs";
 import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { importClients, importSlice, confirmClients, confirmSlice } from "../mock/api.js";
-import { TODAY, formatDate, store, users } from "../mock/data.js";
+import { TODAY, formatDate, store, users, accountDetails } from "../mock/data.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
@@ -31,7 +31,7 @@ export default defineComponent({
     const { visible:visibleErrors, page:errorPage, pages:errorPages } = useTablePage(errorRows,result);
     const dragOver = ref(false);
     const fileInput = ref(null);
-    const isAdmin = computed(() => props.actor === "admin");
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
     const acceptPartial = ref(false);
     const canConfirm = computed(() => (!result.value?.errors.length || acceptPartial.value) && step.value === "preview" && result.value && !result.value.fatal);
 

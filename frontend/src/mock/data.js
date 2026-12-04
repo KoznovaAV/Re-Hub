@@ -19,6 +19,12 @@ export const users = {
   "operator-b": { id: "operator-b", name: "Оператор Б", short: "Б", role: "operator" },
 };
 
+export function accountDetails(actor) {
+  return store.session
+    ? (store.identity?.id === actor ? store.identity : store.operatorDirectory[actor])
+    : users[actor];
+}
+
 const periodIndex = (code) => periods.findIndex((item) => item.code === code);
 
 export function formatPeriodCode(code) {
@@ -88,8 +94,8 @@ export function clientMetrics(client, selectedPeriod = LATEST_PERIOD) {
     overdue,
     overdueDays,
     needsRepeat: overdue,
-    owner: client.owner ? users[client.owner] : null,
-    ownerName: client.owner ? users[client.owner].name : "Свободен",
+    owner: client.owner ? accountDetails(client.owner) ?? null : null,
+    ownerName: client.owner ? client.ownerName || accountDetails(client.owner)?.name || "Оператор" : "Свободен",
     free: Boolean(client.pool) && !client.owner && client.stage !== "Закрыт" && client.active !== false && !client.excluded && !client.inactive && eligibleForCall(client,selectedPeriod,store.periodDates?.[selectedPeriod]),
   };
 }
@@ -120,6 +126,8 @@ export function chartBucket(value, max) {
 
 export const store = reactive({
   session: false,
+  identity: null,
+  operatorDirectory: {},
   signedIn: false,
   live: false,
  actor: "admin",

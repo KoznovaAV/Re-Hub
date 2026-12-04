@@ -29,7 +29,11 @@ paths:
                 password: {type: string, format: password}
       responses:
         '200':
-          description: Пользователь (id, username, role) и cookie rehub_session
+          description: Пользователь и cookie rehub_session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionUser'
         '401':
           description: Неверный логин или пароль
   /session:
@@ -37,7 +41,11 @@ paths:
       summary: Получить текущего пользователя
       responses:
         '200':
-          description: Пользователь (id, username, role)
+          description: Пользователь
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionUser'
         '401':
           description: Нет действующей сессии
   /session/logout:
@@ -46,6 +54,88 @@ paths:
       responses:
         '200':
           description: Сессия удалена и cookie очищена
+  /session/password:
+    post:
+      summary: Заменить временный пароль и завершить все сессии аккаунта
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [temporary_password, new_password]
+              properties:
+                temporary_password: {type: string, format: password}
+                new_password: {type: string, format: password, description: От 12 до 256 байт}
+      responses:
+        '200': {description: Пароль установлен. Требуется повторный вход.}
+        '401': {description: Нет действующей сессии}
+        '403': {description: Смена временного пароля уже выполнена}
+        '422': {description: Неверный временный или недопустимый новый пароль}
+  /operators:
+    get:
+      summary: Получить список операторов
+      description: Администратор видит все операторские аккаунты. Оператор получает идентификаторы и имена доступных коллег.
+      responses:
+        '200':
+          description: Список операторов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OperatorAccount'
+        '401': {description: Нет действующей сессии}
+        '403': {description: Требуется смена временного пароля}
+    post:
+      summary: Создать учётную запись оператора (только администратор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name, username, temporary_password]
+              properties:
+                display_name: {type: string, minLength: 1, maxLength: 100}
+                username: {type: string, pattern: '^[a-z0-9][a-z0-9._-]{2,63}$'}
+                temporary_password: {type: string, format: password, description: От 12 до 256 байт}
+      responses:
+        '201':
+          description: Учётная запись создана
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorAccount'
+        '401': {description: Нет действующей сессии}
+        '403': {description: Доступно только администратору}
+        '409': {description: Логин уже занят}
+        '422': {description: Недопустимые данные учётной записи}
+  /operators/{id}/disable:
+    post:
+      summary: Отключить учётную запись оператора (только администратор)
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Доступ закрыт. Клиенты возвращены в пул по правилам рабочего процесса.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [returned_to_pool]
+                properties:
+                  returned_to_pool: {type: integer, minimum: 0}
+        '401': {description: Нет действующей сессии}
+        '403': {description: Доступно только администратору}
+        '404': {description: Оператор не найден}
   /slices:
     get:
       tags:
@@ -1074,6 +1164,23 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    SessionUser:
+      type: object
+      required: [id, username, role, display_name, must_change_password]
+      properties:
+        id: {type: string, format: uuid}
+        username: {type: string}
+        role: {type: string, enum: [admin, operator]}
+        display_name: {type: string}
+        must_change_password: {type: boolean}
+    OperatorAccount:
+      type: object
+      required: [id, display_name]
+      properties:
+        id: {type: string, format: uuid}
+        display_name: {type: string}
+        username: {type: string, description: Видно администратору}
+        status: {type: string, enum: [active, pending, disabled], description: Видно администратору}
     PaginatedResponse:
       type: object
       properties:

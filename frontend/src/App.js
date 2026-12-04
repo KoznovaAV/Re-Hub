@@ -2,7 +2,7 @@ import BrandMark from './components/BrandMark.js';
 import ThemeButton from './components/ThemeButton.js';
 import {reloadWorkspace,request} from "./composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
-import { store, users } from "./mock/data.js";
+import { accountDetails, store, users } from "./mock/data.js";
 import { pushToast, dismissToast, toasts } from "./composables/useToast.js";
 import AppSidebar from "./components/AppSidebar.js";
 import AppTopbar from "./components/AppTopbar.js";
@@ -13,6 +13,7 @@ import WorkView from "./views/WorkView.js";
 import HistoryView from "./views/HistoryView.js";
 import ClientCardView from "./views/ClientCardView.js";
 import ImportView from "./views/ImportView.js";
+import OperatorsView from "./views/OperatorsView.js";
 
 export default defineComponent({
   name: "App",
@@ -26,9 +27,10 @@ export default defineComponent({
     HistoryView,
     ClientCardView,
     ImportView,
+    OperatorsView,
   },
   setup() {
-    const view = ref(store.signedIn && store.actor !== "admin" ? "work" : "dashboard");
+    const view = ref(store.signedIn && accountDetails(store.actor)?.role !== "admin" ? "work" : "dashboard");
     const selectedId = ref("");
     const actor = ref(store.signedIn ? store.actor : "admin");
     const lastList = ref("clients");
@@ -48,8 +50,8 @@ export default defineComponent({
     const selectedClient = computed(() => store.clients.find((client) => client.id === selectedId.value) ?? null);
 
     function navigate(next, group) {
-      if (actor.value !== "admin" && !["work", "client"].includes(next)) next = "work";
-      if (next === "import" && actor.value !== "admin") {
+      if (accountDetails(actor.value)?.role !== "admin" && !["work", "client"].includes(next)) next = "work";
+      if (next === "import" && accountDetails(actor.value)?.role !== "admin") {
         pushToast("Нет доступа", "Импорт доступен только администратору.", "warning");
         return;
       }
@@ -81,6 +83,8 @@ export default defineComponent({
     const password = ref("");
     const sessionError = ref("");
     const submitting = ref(false);
+    const temporaryPassword = ref("");
+    const newPassword = ref("");
 
     async function changeSession(path, body) {
       submitting.value = true;
@@ -93,11 +97,14 @@ export default defineComponent({
       } finally {
         submitting.value = false;
         password.value = "";
+        temporaryPassword.value = "";
+        newPassword.value = "";
       }
     }
 
     return {
-      login, password, sessionError, submitting,
+      login, password, sessionError, submitting, temporaryPassword, newPassword,
+      changePassword: () => changeSession("/session/password", { temporary_password: temporaryPassword.value, new_password: newPassword.value }),
       signIn: () => changeSession("/session/login", { username: login.value, password: password.value }),
       signOut: () => changeSession("/session/logout"),
       view,
@@ -117,11 +124,19 @@ export default defineComponent({
     };
   },
   template: `
-    <main v-if="store.session && !store.signedIn" class="login-page">
+    <main v-if="store.session && (!store.signedIn || store.identity?.must_change_password)" class="login-page">
       <section class="login-card">
         <div class="login-art" aria-hidden="true"></div>
         <div class="login-content"><div class="login-brand"><BrandMark/><ThemeButton/></div>
-          <form class="login-form" @submit.prevent="signIn">
+          <form v-if="store.identity?.must_change_password" class="login-form" @submit.prevent="changePassword">
+            <h1>Задайте новый пароль</h1><p class="page__subtitle">После сохранения войдите с новым паролем.</p>
+            <label>Временный пароль<input v-model="temporaryPassword" class="input" type="password" required autocomplete="current-password"></label>
+            <label>Новый пароль<input v-model="newPassword" class="input" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+            <p v-if="sessionError" class="field__error" role="alert">{{sessionError}}</p>
+            <button type="submit" class="btn btn--primary" :disabled="submitting">Сохранить пароль</button>
+            <button type="button" class="btn btn--secondary" :disabled="submitting" @click="signOut">Выйти</button>
+          </form>
+          <form v-else class="login-form" @submit.prevent="signIn">
             <h1>Вход в Re:Hub</h1><p class="page__subtitle">Рабочее пространство Контур КЦР</p>
             <label>Логин<input v-model="login" class="input" required autocomplete="username"></label>
             <label>Пароль<input v-model="password" class="input" type="password" required autocomplete="current-password"></label>
@@ -154,6 +169,7 @@ export default defineComponent({
         <p v-if="store.loading && !store.initialLoad" class="load-notice" role="status">Обновляем данные…</p>
         <div v-if="store.initialLoad" class="page" role="status">Загружаем рабочее пространство…</div>
         <section v-else-if="store.workspaceError" class="page" role="alert"><h2>Не удалось загрузить данные</h2><p>{{store.workspaceError}}</p><button class="btn btn--secondary" @click="loadInitial">Повторить загрузку</button></section>
+        <OperatorsView v-else-if="view === 'operators' && store.session && store.identity.role === 'admin'" />
         <DashboardView
           v-else-if="view === 'dashboard'"
           :clients="store.clients"

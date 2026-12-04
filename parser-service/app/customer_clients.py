@@ -42,6 +42,36 @@ HEADER_FIELDS = {
 }
 
 
+# The raw exports have a fixed leading layout and explicit account headers.
+# Debt, service locks and notes are separate from the directory flags.
+RAW_DIRECTORY_HEADERS = {"код кцр", "название", "сц", "действует ли кцр", "блокировка в сервисе"}
+
+
+def raw_directory_columns(titles):
+    if len(titles) < 5 or not RAW_DIRECTORY_HEADERS <= set(titles):
+        return None
+    if titles[0] not in {"", "уникальны обезличинный идентификатор", "уникальный обезличенный идентификатор"}:
+        return None
+    if titles[1] != "код кцр" or titles[2:5] not in (["название", "сц", ""], ["", "название", "сц"]):
+        return None
+    if any(titles.count(title) != 1 for title in RAW_DIRECTORY_HEADERS):
+        return None
+    return {"anonymous_id": 0, "kcr_code": 1, "name": titles.index("название"),
+            "active": titles.index("действует ли кцр")}
+
+
+def active_from(cell):
+    value, error = text_from(cell)
+    if error or value is None:
+        return None, error
+    token = normalized(value)
+    if token in {"действующий", "дейсвующий"}:
+        return True, None
+    if token in {"не действующий", "недействующий"}:
+        return False, None
+    return None, "INVALID_BOOLEAN"
+
+
 def normalized(value):
     return " ".join(value.casefold().split()) if isinstance(value, str) else ""
 
@@ -192,43 +222,45 @@ def parse_file(file_path, context):
             return file_error("INVALID_HEADER", "Header row is missing",
                               {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": None})
 
-        columns = {}
-        seen_headers = set()
-        for cell in header_cells:
-            title = normalized(cell.value)
-            if not title:
-                continue
-            if title in seen_headers:
-                return file_error(
-                    "DUPLICATE_HEADER",
-                    "Duplicate header in the directory sheet",
-                    {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)},
-                    cell.value,
-                )
-            seen_headers.add(title)
-            field = HEADER_FIELDS.get(title)
-            if field is None:
-                return file_error(
-                    "UNKNOWN_HEADER",
-                    "Directory header is not in the explicit mapping",
-                    {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)},
-                    cell.value,
-                )
-            if field in columns:
-                return file_error("DUPLICATE_HEADER", "Two headers map to the same field",
-                                  {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)})
-            columns[field] = cell.column - 1
+        columns = raw_directory_columns([normalized(cell.value) for cell in header_cells])
+        if columns is None:
+            columns = {}
+            seen_headers = set()
+            for cell in header_cells:
+                title = normalized(cell.value)
+                if not title:
+                    continue
+                if title in seen_headers:
+                    return file_error(
+                        "DUPLICATE_HEADER",
+                        "Duplicate header in the directory sheet",
+                        {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)},
+                        cell.value,
+                    )
+                seen_headers.add(title)
+                field = HEADER_FIELDS.get(title)
+                if field is None:
+                    return file_error(
+                        "UNKNOWN_HEADER",
+                        "Directory header is not in the explicit mapping",
+                        {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)},
+                        cell.value,
+                    )
+                if field in columns:
+                    return file_error("DUPLICATE_HEADER", "Two headers map to the same field",
+                                      {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": column_letter(cell.column - 1)})
+                columns[field] = cell.column - 1
 
-        required = {"anonymous_id", "kcr_code"} if mode == "anonymous" else {"kcr_code"}
-        # Always require the T-01 flag/contact columns when present in the profile.
-        required |= {"tags", "excluded", "inactive", "contact_details"}
-        missing = sorted(required - columns.keys())
-        if missing:
-            return file_error(
-                "MISSING_HEADER",
-                "Required directory columns are missing: " + ", ".join(missing),
-                {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": None},
-            )
+            required = {"anonymous_id", "kcr_code"} if mode == "anonymous" else {"kcr_code"}
+            # Always require the T-01 flag/contact columns when present in the profile.
+            required |= {"tags", "excluded", "inactive", "contact_details"}
+            missing = sorted(required - columns.keys())
+            if missing:
+                return file_error(
+                    "MISSING_HEADER",
+                    "Required directory columns are missing: " + ", ".join(missing),
+                    {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": None},
+                )
 
         max_col = max(columns.values()) + 1
         for index, cells in enumerate(sheet.iter_rows(min_row=DATA_START, max_col=max_col), DATA_START):
@@ -248,12 +280,11 @@ def parse_file(file_path, context):
                 else:
                     values[field] = value
 
-            take("tags", tags_from)
-            take("excluded", bool_from)
-            take("inactive", bool_from)
-            take("contact_details", text_from)
-            if "name" in columns:
-                take("name", text_from)
+            for field, read in (("tags", tags_from), ("excluded", bool_from),
+                                ("inactive", bool_from), ("active", active_from),
+                                ("contact_details", text_from), ("name", text_from)):
+                if field in columns:
+                    take(field, read)
 
             anonymous_id = None
             kcr_code = None
@@ -321,6 +352,8 @@ def parse_file(file_path, context):
                 data["excluded"] = values["excluded"]
             if values.get("inactive") is not None:
                 data["active"] = not values["inactive"]
+            if values.get("active") is not None:
+                data["active"] = values["active"]
             result["rows"].append({"source": source_base, "data": data})
         return result
     except (ParseError, BadZipFile, KeyError, ValueError):
