@@ -136,6 +136,56 @@ paths:
         '401': {description: Нет действующей сессии}
         '403': {description: Доступно только администратору}
         '404': {description: Оператор не найден}
+  /operators/{id}/restore:
+    post:
+      summary: Восстановить доступ отключённого оператора
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [temporary_password]
+              properties:
+                temporary_password: {type: string, format: password, description: От 12 до 256 байт}
+      responses:
+        '200':
+          description: Аккаунт восстановлен с обязательной сменой временного пароля
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorAccount'
+        '400': {description: Некорректный запрос}
+        '401': {description: Нет действующей сессии}
+        '403': {description: Доступно только администратору}
+        '409': {description: Учётная запись не отключена или недоступна}
+        '422': {description: Недопустимый пароль}
+  /operators/activity:
+    get:
+      summary: Сводка работы операторов или звонки конкретного оператора
+      parameters:
+      - name: date
+        in: query
+        required: true
+        schema: {type: string, format: date}
+      - name: operator_id
+        in: query
+        schema: {type: string, format: uuid}
+      - name: offset
+        in: query
+        description: Смещение для списка звонков, до 50 результатов на страницу
+        schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Сводка за день или список звонков по автору с признаком has_more
+        '401': {description: Нет действующей сессии}
+        '403': {description: Доступно только администратору}
+        '422': {description: Некорректная дата, оператор или смещение}
   /slices:
     get:
       tags:
@@ -934,6 +984,41 @@ paths:
       parameters:
       - $ref: '#/components/parameters/ActorHeader'
       - $ref: '#/components/parameters/RoleHeader'
+  /pool/distribute:
+    post:
+      tags: [Workflow]
+      summary: Распределить выбранных свободных кандидатов между операторами
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids, period, operator_ids, preview]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 5000
+                  uniqueItems: true
+                  items: {type: string}
+                period: {type: string}
+                operator_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  uniqueItems: true
+                  items: {type: string, format: uuid}
+                preview:
+                  type: boolean
+                  description: При true рассчитать распределение без записи
+      responses:
+        '200': {description: Количество клиентов по каждому выбранному оператору}
+        '400': {description: Некорректный запрос}
+        '401': {description: Нет действующей сессии}
+        '403': {description: Только администратор}
+        '409': {description: Один из выбранных клиентов или операторов недоступен}
+        '422': {description: Некорректный идентификатор оператора}
   /clients/{external_id}/reassign:
     post:
       tags:

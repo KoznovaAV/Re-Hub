@@ -68,6 +68,14 @@ func (s *Store) LatestPeriod(ctx context.Context) (string, error) {
 }
 
 func (s *Store) ListClients(ctx context.Context, f ListFilters) ([]Client, int, error) {
+	return listClients(ctx, s.pool, f)
+}
+
+type clientListQueryer interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func listClients(ctx context.Context, db clientListQueryer, f ListFilters) ([]Client, int, error) {
 	if f.Limit <= 0 || f.Limit > 5000 {
 		f.Limit = 200
 	}
@@ -215,7 +223,7 @@ func (s *Store) ListClients(ctx context.Context, f ListFilters) ([]Client, int, 
 		LIMIT $%d OFFSET $%d`,
 		latestScope, prevScope, prevOffset, strings.Join(where, " AND "), sortColumn, direction, len(args)-1, len(args))
 
-	rows, err := s.pool.Query(ctx, query, args...)
+	rows, err := db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}

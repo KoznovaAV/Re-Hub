@@ -1,3 +1,5 @@
+import DistributeClients from './DistributeClients.js';
+import { reloadWorkspace } from '../composables/live-api.js';
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import {clientTypeOptions,clientTypeText} from "../composables/client-types.mjs";
 import { visibleSelection, csvCell } from "../composables/call-list.mjs";
@@ -15,7 +17,7 @@ import UiSelect from "../components/UiSelect.js";
 
 export default defineComponent({
   name: "ClientsView",
-  components: { TablePager, UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
+  components: { DistributeClients, TablePager, UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
   props: {
     clients: { type: Array, required: true },
     actor: { type: String, required: true },
@@ -62,11 +64,13 @@ export default defineComponent({
       { value: "30", label: "от 30%" },
       { value: "50", label: "от 50%" },
     ];
-    const ownerOptions = [
+    const operatorEntries = computed(() => Object.values(store.operatorDirectory));
+    const ownerOptions = computed(() => [
       { value: "all", label: "Все ответственные" },
       { value: "free", label: "Свободные" },
       { value: "mine", label: "Занятые" },
-    ];
+      ...operatorEntries.value.map(operator => ({ value: operator.id, label: operator.name })),
+    ]);
 
     const allSelected = computed(() => filters.filtered.value.length > 0 && selected.value.length === filters.filtered.value.length);
     function toggleAll() {
@@ -100,6 +104,25 @@ export default defineComponent({
       }else pushToast("Не удалось добавить в пул",result.message,"error");
     }
 
+    const distribution = ref(null);
+    const canDistribute = computed(() => store.session && isAdmin.value);
+    function openDistribution() {
+      const byId = new Map(filters.filtered.value.map(({ client }) => [client.id, client.externalId]));
+      const ids = selected.value.map(id => byId.get(id)).filter(Boolean);
+      distribution.value = { ids, period: filters.period.value };
+    }
+
+    async function onDistributed(count) {
+      distribution.value = null;
+      selected.value = [];
+      pushToast("Клиенты распределены", `Назначено клиентов: ${count}.`);
+      try {
+        await reloadWorkspace();
+      } catch (error) {
+        pushToast("Не удалось обновить список", error.message, "error");
+      }
+    }
+
     function badgeTone(row) {
       if (row.metrics.missing) return "warning";
       if (row.metrics.dynamics === "Уменьшается") return "success";
@@ -126,7 +149,7 @@ export default defineComponent({
       toggleAll,
       toggle,
       take,
-      pool, pooling,
+      pool, pooling, distribution, canDistribute, operatorEntries, openDistribution, onDistributed,
       badgeTone,
       formatDate,
       meterClass,
@@ -175,9 +198,12 @@ export default defineComponent({
             <UiButton size="sm" variant="secondary" :disabled="!filtered.length" @click="exportList">Выгрузить список CSV</UiButton>
             <span class="small muted">Найдено: {{ filtered.length }}</span>
             <UiButton size="sm" variant="secondary" :loading="pooling" :disabled="!selected.length" @click="pool">Добавить в пул ({{ selected.length }})</UiButton>
+            <UiButton v-if="canDistribute" size="sm" variant="secondary" :disabled="!selected.length || pooling" @click="openDistribution">Распределить</UiButton>
           </div>
         </div>
       </UiCard>
+
+      <DistributeClients :open="Boolean(distribution)" :entries="operatorEntries" :ids="distribution?.ids ?? []" :period="distribution?.period ?? ''" @close="distribution=null" @distributed="onDistributed" />
 
       <div class="card">
         <div class="table-wrap">
