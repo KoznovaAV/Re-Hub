@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"github.com/KoznovaAV/Re-Hub/backend/internal/store"
 	"net/http"
 	"time"
+
+	"github.com/KoznovaAV/Re-Hub/backend/internal/store"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func (s *Server) assignmentResult(w http.ResponseWriter, c *store.Client, err error) {
@@ -41,13 +43,12 @@ func (s *Server) reassignClient(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "INVALID_BODY", "user_id is required")
 		return
 	}
-	// The prototype exposes two seeded operators. Unknown and administrative targets
-	// are rejected before the value reaches a UUID cast.
-	if p.Target != demoOperatorID && p.Target != "00000000-0000-0000-0000-000000000003" {
-		writeError(w, 422, "INVALID_OPERATOR", "Select an available operator")
+	var target pgtype.UUID
+	if target.Scan(p.Target) != nil || !target.Valid {
+		writeError(w, 422, "INVALID_OPERATOR", "Выберите доступного оператора")
 		return
 	}
-	c, err := s.store.Transfer(r.Context(), r.PathValue("external_id"), actorID(r), p.Target)
+	c, err := s.store.Transfer(r.Context(), r.PathValue("external_id"), actorID(r), target.String())
 	s.assignmentResult(w, c, err)
 }
 func (s *Server) addToPool(w http.ResponseWriter, r *http.Request) {

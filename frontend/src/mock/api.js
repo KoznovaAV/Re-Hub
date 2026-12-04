@@ -97,9 +97,9 @@ export async function addEvent(clientId, payload, actorId) {
 }
 
 export async function addToPool(ids,actor=store.actor) {
- if(actor!=='admin')return {ok:false,message:'Только администратор готовит пул'};
  if(store.live){try{const result=await request('/pool',{method:'POST',body:{ids:ids.map(id=>store.clients.find(c=>c.id===id)?.externalId).filter(Boolean),period:store.reportPeriod},actor});await reloadWorkspace();return {ok:true,...result};}catch(e){return {ok:false,message:e.message};}}
 
+ if(actor!=='admin')return {ok:false,message:'Только администратор готовит пул'};
   await wait(380);
   let changed = 0;
   for (const id of ids) {
@@ -308,7 +308,7 @@ export async function confirmSlice(result) {
 }
 
 export async function reassignClient(clientId,actor,target){
- if(store.live)return mutateClient(clientId,'/reassign',{user_id:actorIDs[target]},actor);
+ if(store.live)return mutateClient(clientId,'/reassign',{user_id:store.session ? target : actorIDs[target]},actor);
  const c=store.clients.find(c=>c.id===clientId);
  if(!c||actor==='admin'||c.owner!==actor||users[target]?.role!=='operator')return {ok:false,message:'Передачу выполняет ответственный оператор'};
  const previous=c.owner;c.owner=target;c.events.unshift({id:crypto.randomUUID(),type:'system',date:TODAY,title:'Переназначение',text:previous+' -> '+target,author:users[actor].name});return {ok:true};

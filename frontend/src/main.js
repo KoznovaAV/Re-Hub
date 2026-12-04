@@ -1,7 +1,7 @@
 import { createApp } from 'vue';
 import App from './App.js';
 import { store, setToday } from './mock/data.js';
-import { reloadWorkspace, request, actorIDs } from './composables/live-api.js';
+import { reloadWorkspace, request, sessionAccount } from './composables/live-api.js';
 
 async function boot() {
   const response = await fetch('/app-config', {signal:AbortSignal.timeout(15000)});
@@ -16,14 +16,15 @@ async function boot() {
     if (store.session) {
       try {
         const identity = await request('/session');
-        store.actor = Object.keys(actorIDs).find(key => actorIDs[key] === identity.id);
-        store.signedIn = Boolean(store.actor);
+        store.identity = sessionAccount(identity);
+        store.actor = identity.id;
+        store.signedIn = true;
       } catch (error) {
         if (error.status !== 401) throw error;
       }
     }
   }
-  store.initialLoad = store.live && (!store.session || store.signedIn);
+  store.initialLoad = store.live && (!store.session || (store.signedIn && !store.identity.must_change_password));
   createApp(App).mount('#app');
   if (store.initialLoad) {
     try { await reloadWorkspace(); }

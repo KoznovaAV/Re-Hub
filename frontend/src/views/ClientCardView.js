@@ -1,3 +1,4 @@
+import { fetchOperators } from '../composables/live-api.js';
 import {callSummary} from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
 import {
@@ -7,6 +8,7 @@ import {
   formatDate,
   periodLabel,
   users,
+  accountDetails,
 } from "../mock/data.js";
 import { addEvent, takeClient, takeOverClient, reassignClient, releaseClient, addClientAction } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
@@ -32,12 +34,28 @@ export default defineComponent({
   setup(props) {
     const client = computed(() => props.clients.find((item) => item.id === props.clientId) ?? null);
     const metrics = computed(() => (client.value ? clientMetrics(client.value,store.reportPeriod) : null));
-    const isAdmin = computed(() => props.actor === "admin");
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
     const canAct = computed(() => Boolean(client.value && (!isAdmin.value && client.value.owner === props.actor)));
     const loading = reactive({});
     const callOpen = ref(false);
-    const transferOpen=ref(false),actionOpen=ref(false),target=ref('operator-b');
-    const operatorOptions=Object.entries(users).filter(([key,u])=>u.role==='operator').map(([value,u])=>({value,label:u.name}));
+    const transferOpen = ref(false), actionOpen = ref(false), target = ref('');
+    const transferBusy = ref(false);
+    const operatorOptions = computed(() => Object.entries(store.session ? store.operatorDirectory : users)
+      .filter(([id,user]) => id !== props.actor && user.role === 'operator' && user.status !== 'disabled')
+      .map(([value,user]) => ({value,label:user.name})));
+    async function openTransfer() {
+      if (transferBusy.value) return;
+      transferBusy.value = true;
+      try {
+        if (store.session) store.operatorDirectory = await fetchOperators();
+        target.value = operatorOptions.value[0]?.value || '';
+        transferOpen.value = true;
+      } catch (error) {
+        pushToast('Не удалось загрузить операторов', error.message, 'error');
+      } finally {
+        transferBusy.value = false;
+      }
+    }
     const actionForm=reactive({kind:'claim',number:'',date:TODAY,status:'Направлена',comment:''});
     const promiseOptions=[{value:'custom',label:'Своя дата'},{value:'month',label:'Конец текущего месяца'},{value:'next-month',label:'Конец следующего месяца'}];
 
@@ -176,7 +194,7 @@ export default defineComponent({
       isAdmin,
       canAct,
       loading,
-      callOpen, transferOpen, actionOpen,target,operatorOptions,transfer,release,actionForm,saveAction,promiseOptions,
+      callOpen, transferOpen, actionOpen,target,operatorOptions,openTransfer,transferBusy,transfer,release,actionForm,saveAction,promiseOptions,
       form,
       errors,
       claims,
@@ -193,7 +211,7 @@ export default defineComponent({
       plural,
       formatDate,
       periodLabel,
-      users,
+      accountDetails,
       TODAY,
       EVENT_ICONS, interactions,
     };
@@ -212,7 +230,7 @@ export default defineComponent({
           <p class="page__subtitle mono">КЦР {{ client.externalId }} · ИНН {{ client.inn }} · КПП {{ client.kpp }}</p>
         </div>
         <div class="row row--wrap">
-          <UiButton v-if="canAct" variant="secondary" @click="transferOpen=true">Передать оператору</UiButton>
+          <UiButton v-if="canAct" variant="secondary" :loading="transferBusy" @click="openTransfer">Передать оператору</UiButton>
  <UiButton v-if="canAct" variant="secondary" @click="release">Освободить</UiButton>
  <UiButton v-if="isAdmin" variant="secondary" @click="actionOpen=true">Претензия / санкция</UiButton>
  <UiButton v-if="metrics.free && !isAdmin" variant="secondary" :loading="loading.take" @click="take">Взять в работу</UiButton>
@@ -231,11 +249,11 @@ export default defineComponent({
         <div class="callout__icon">!</div>
         <div>
           <div class="callout__title">Клиента нет в последнем срезе</div>
-          <div>Последний известный срез: {{ metrics.last ? periodLabel(metrics.last.period) : '—' }}, {{ metrics.unsent }} из {{ metrics.total }}. Клиент не удалён и не попадает в автоматический список. При следующем импорте проверьте, появился ли клиент в срезе.</div>
+          <div>За выбранный период нет актуальных показателей. Проверьте прежние срезы в истории клиента.</div>
         </div>
       </div>
 
-      <div v-if="metrics.inherited" class="callout callout--accent section">
+      <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent section">
         <div class="callout__icon">i</div>
         <div>
           <div class="callout__title">Всего документов унаследовано</div>
@@ -247,7 +265,7 @@ export default defineComponent({
         <div class="callout__icon">↻</div>
         <div>
           <div class="callout__title">Повторный цикл</div>
-          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? users[client.previousOwner].name : '—' }}.</div>
+          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? accountDetails(client.previousOwner)?.name || 'Оператор' : '—' }}.</div>
         </div>
       </div>
 
@@ -274,8 +292,8 @@ export default defineComponent({
             </div>
             <UiEmpty v-else icon="☎" title="Событий пока нет" text="Первый звонок появится здесь." />
           </UiCard>
-          <UiCard title="Документы выбранного периода" :subtitle="metrics.last ? periodLabel(metrics.last.period) : 'Нет наблюдения'">
-            <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.total ?? '-' }}</div>
+          <UiCard title="Документы выбранного периода" :subtitle="metrics.missing ? 'Нет наблюдения' : periodLabel(metrics.last.period)">
+            <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.missing ? '—' : (metrics.total ?? '—') }}</div>
             <div class="kv__key">Не передано</div><div class="kv__value">{{ metrics.missing ? 'Нет среза' : metrics.unsent }}</div>
             <div class="kv__key">Доля долга</div><div class="kv__value">{{ metrics.missing || metrics.share == null ? '-' : metrics.share + '%' }}</div>
             <div class="kv__key">Срок передачи</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : 'Не указан' }}</div></div>
@@ -356,9 +374,9 @@ export default defineComponent({
               </div>
               <div v-if="metrics.missing" class="callout callout--warning">
                 <div class="callout__icon">?</div>
-                <div><strong>Нет в выгрузке.</strong> Не интерпретируйте пропуск как «долга нет».</div>
+                <div><strong>Нет в актуальном срезе.</strong> Количество непереданных документов неизвестно.</div>
               </div>
-              <div v-if="metrics.inherited" class="callout callout--accent">
+              <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent">
                 <div class="callout__icon">i</div>
                 <div><strong>Неполный срез.</strong> «Всего» взято из предыдущего среза того же периода, доля пересчитана.</div>
               </div>
@@ -389,8 +407,9 @@ export default defineComponent({
       </UiModal>
 
       <UiModal :open="transferOpen" title="Передать клиента" @close="transferOpen=false">
-        <UiSelect v-model="target" :options="operatorOptions" label="Ответственный оператор" />
-        <template #footer><UiButton variant="secondary" @click="transferOpen=false">Отмена</UiButton><UiButton @click="transfer">Передать</UiButton></template>
+        <UiSelect v-if="operatorOptions.length" v-model="target" :options="operatorOptions" label="Ответственный оператор" />
+        <p v-else>Нет доступных операторов для передачи.</p>
+        <template #footer><UiButton variant="secondary" @click="transferOpen=false">Отмена</UiButton><UiButton :disabled="!target" @click="transfer">Передать</UiButton></template>
       </UiModal>
       <UiModal :open="actionOpen" title="Претензия или санкция" @close="actionOpen=false">
         <UiSelect v-model="actionForm.kind" :options="[{value:'claim',label:'Претензия'},{value:'sanction',label:'Санкция'}]" label="Вид" />

@@ -181,7 +181,7 @@ func (s *Store) ListClients(ctx context.Context, f ListFilters) ([]Client, int, 
 
 	query := fmt.Sprintf(`
 		SELECT c.id::text, c.external_id, c.name, COALESCE(c.inn, ''), COALESCE(c.kpp, ''),
-			c.stage, COALESCE(c.assigned_to::text, ''), COALESCE(u.username, ''),
+			c.stage, COALESCE(c.assigned_to::text, ''), COALESCE(NULLIF(u.display_name,''),u.username,''),
 			c.excluded, c.inactive, COALESCE(c.excluded_reason, ''),
 			c.promised_at, c.last_contact_at, c.in_pool, c.joined_on,
 			COALESCE(c.contact_details, ''), COALESCE(c.contact_name, ''), COALESCE(c.contact_phone, ''), COALESCE(c.contact_email, ''),
@@ -373,7 +373,7 @@ func (s *Store) Events(ctx context.Context, clientID string) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id::text, e.client_id::text, e.event_type, e.event_date,
 			COALESCE(e.result, ''), e.promised_at, COALESCE(e.comment, ''),
-			COALESCE(e.author_id::text, ''), COALESCE(u.username, ''), e.created_at, e.callback_on, COALESCE(e.period_code, ''), COALESCE(e.promise_label, '')
+			COALESCE(e.author_id::text, ''), COALESCE(NULLIF(u.display_name,''),u.username,''), e.created_at, e.callback_on, COALESCE(e.period_code, ''), COALESCE(e.promise_label, '')
 		FROM client_events e
 		LEFT JOIN users u ON u.id = e.author_id
 		WHERE e.client_id = $1::uuid
@@ -511,13 +511,15 @@ func (s *Store) Take(ctx context.Context, externalID, userID string) (*Client, e
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockActiveOperators(ctx, tx, userID, ""); err != nil {
+		return nil, err
+	}
 
 	var clientID string
 	if err := tx.QueryRow(ctx, `
 		UPDATE clients
 		SET assigned_to = $1::uuid, in_pool=false, stage = 'В работе', updated_at = NOW()
 		WHERE external_id = $2 AND in_pool AND assigned_to IS NULL AND stage <> 'Закрыт' AND NOT excluded AND NOT inactive
- AND EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND role='operator')
 		RETURNING id::text`, userID, externalID).Scan(&clientID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrConflict
@@ -542,13 +544,15 @@ func (s *Store) TakeOver(ctx context.Context, externalID, userID string) (*Clien
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockActiveOperators(ctx, tx, userID, ""); err != nil {
+		return nil, err
+	}
 
 	var clientID string
 	if err := tx.QueryRow(ctx, `
 		UPDATE clients
 		SET assigned_to = $1::uuid, in_pool=false, stage = 'В работе', updated_at = NOW()
 		WHERE external_id = $2 AND assigned_to IS NOT NULL AND stage <> 'Закрыт' AND NOT excluded AND NOT inactive
- AND EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND role='operator')
 		RETURNING id::text`, userID, externalID).Scan(&clientID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
