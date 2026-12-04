@@ -51,6 +51,7 @@ export function useClientFilters(clients, archiveGroup) {
         if (!includeMissing.value && metrics.missing) return false;
         if (owner.value === "free" && !metrics.free) return false;
         if (owner.value === "mine" && !client.owner) return false;
+        if (!["all", "free", "mine"].includes(owner.value) && client.owner !== owner.value) return false;
         return true;
       })
       .sort((a, b) => {

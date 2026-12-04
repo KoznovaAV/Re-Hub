@@ -169,7 +169,7 @@ export default defineComponent({
         <p v-if="store.loading && !store.initialLoad" class="load-notice" role="status">Обновляем данные…</p>
         <div v-if="store.initialLoad" class="page" role="status">Загружаем рабочее пространство…</div>
         <section v-else-if="store.workspaceError" class="page" role="alert"><h2>Не удалось загрузить данные</h2><p>{{store.workspaceError}}</p><button class="btn btn--secondary" @click="loadInitial">Повторить загрузку</button></section>
-        <OperatorsView v-else-if="view === 'operators' && store.session && store.identity.role === 'admin'" />
+        <OperatorsView v-else-if="view === 'operators' && store.session && store.identity.role === 'admin'" @open-client="openClient" />
         <DashboardView
           v-else-if="view === 'dashboard'"
           :clients="store.clients"
