@@ -181,6 +181,8 @@ func (s *Sessions) Protect(next http.Handler) http.Handler {
 	endpoints.HandleFunc("GET /api/v1/operators", s.listOperators)
 	endpoints.HandleFunc("POST /api/v1/operators", s.createOperator)
 	endpoints.HandleFunc("POST /api/v1/operators/{id}/disable", s.disableOperator)
+	endpoints.HandleFunc("POST /api/v1/operators/{id}/restore", s.restoreOperator)
+	endpoints.HandleFunc("GET /api/v1/operators/activity", s.operatorActivity)
 	endpoints.HandleFunc("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, r.Context().Value(identityKey{}))
 	})

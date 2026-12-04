@@ -1,4 +1,5 @@
-import { onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
+import OperatorActivity from './OperatorActivity.js';
 import UiButton from '../components/UiButton.js';
 import UiModal from '../components/UiModal.js';
 import { fetchOperators, reloadWorkspace, request } from '../composables/live-api.js';
@@ -8,9 +9,15 @@ import { pushToast } from '../composables/useToast.js';
 const statusLabels = {active:'Активен', pending:'Ожидает смены пароля', disabled:'Отключён'};
 
 export default {
-  components: {UiButton, UiModal},
+  components: {OperatorActivity, UiButton, UiModal},
+  emits: ['open-client'],
   setup() {
     const operators = ref([]);
+    const tab = ref('accounts');
+    const status = ref('all');
+    const visible = computed(() => operators.value.filter(operator => status.value === 'all' || operator.status === status.value));
+    const restoring = ref(null);
+    const temporaryPassword = ref('');
     const loading = ref(true);
     const busy = ref(false);
     const error = ref('');
@@ -56,6 +63,37 @@ export default {
       }
     }
 
+    function openRestore(operator) {
+      actionError.value = '';
+      temporaryPassword.value = '';
+      restoring.value = operator;
+    }
+
+    function closeRestore() {
+      if (busy.value) return;
+      restoring.value = null;
+      temporaryPassword.value = '';
+    }
+
+    async function restore() {
+      if (busy.value || !restoring.value) return;
+      busy.value = true;
+      actionError.value = '';
+      try {
+        await request(`/operators/${restoring.value.id}/restore`, {
+          method: 'POST', body: { temporary_password: temporaryPassword.value },
+        });
+        restoring.value = null;
+        temporaryPassword.value = '';
+        pushToast('Доступ восстановлен', 'При первом входе оператору нужно сменить временный пароль.');
+        await refresh();
+      } catch (failure) {
+        actionError.value = failure.message;
+      } finally {
+        busy.value = false;
+      }
+    }
+
     function confirmDisable(operator) {
       actionError.value = '';
       disabling.value = operator;
@@ -80,15 +118,24 @@ export default {
     }
 
     onMounted(refresh);
-    return {operators, statusLabels, loading, busy, error, actionError, creating, disabling, form,
+    return {visible, status, tab, restoring, temporaryPassword, openRestore, closeRestore, restore, statusLabels, loading, busy, error, actionError, creating, disabling, form,
       refresh, create, closeCreate, confirmDisable, disable};
   },
   template: `
     <section class="page">
       <header class="page__header">
         <div><h1>Операторы</h1><p class="page__subtitle">Учётные записи сотрудников</p></div>
-        <UiButton variant="primary" @click="creating=true">Добавить оператора</UiButton>
+        <UiButton v-if="tab === 'accounts'" variant="primary" @click="creating=true">Добавить оператора</UiButton>
       </header>
+      <div class="row row--wrap" aria-label="Разделы операторов">
+        <UiButton :variant="tab === 'accounts' ? 'primary' : 'secondary'" :aria-pressed="tab === 'accounts'" @click="tab='accounts'">Учётные записи</UiButton>
+        <UiButton :variant="tab === 'work' ? 'primary' : 'secondary'" :aria-pressed="tab === 'work'" @click="tab='work'">Работа за день</UiButton>
+      </div>
+      <OperatorActivity v-if="tab === 'work'" @open-client="$emit('open-client',$event)" />
+      <div v-else class="section">
+      <label class="field">Статус учётной записи
+        <select class="input" v-model="status"><option value="all">Все</option><option v-for="(label,key) in statusLabels" :key="key" :value="key">{{label}}</option></select>
+      </label>
       <p v-if="loading" role="status">Загружаем операторов…</p>
       <div v-else-if="error" role="alert">
         <p>{{error}}</p><UiButton variant="secondary" @click="refresh">Повторить загрузку</UiButton>
@@ -97,13 +144,14 @@ export default {
         <table class="table">
           <thead><tr><th>Имя</th><th>Логин</th><th>Статус</th><th>Действия</th></tr></thead>
           <tbody>
-            <tr v-for="operator in operators" :key="operator.id">
+            <tr v-for="operator in visible" :key="operator.id">
               <td>{{operator.name}}</td><td>{{operator.username}}</td><td>{{statusLabels[operator.status]}}</td>
-              <td><UiButton v-if="operator.status !== 'disabled'" size="sm" variant="secondary" @click="confirmDisable(operator)">Отключить</UiButton></td>
+              <td><UiButton v-if="operator.status !== 'disabled'" size="sm" variant="secondary" @click="confirmDisable(operator)">Отключить</UiButton><UiButton v-else size="sm" variant="secondary" @click="openRestore(operator)">Восстановить</UiButton></td>
             </tr>
-            <tr v-if="!operators.length"><td colspan="4">Операторы ещё не добавлены.</td></tr>
+            <tr v-if="!visible.length"><td colspan="4">Нет операторов с выбранным статусом.</td></tr>
           </tbody>
         </table>
+      </div>
       </div>
       <UiModal :open="creating" title="Новый оператор" @close="closeCreate">
         <form id="create-operator" class="form-grid" @submit.prevent="create">
@@ -114,6 +162,14 @@ export default {
           <p v-if="actionError" class="field__error" role="alert">{{actionError}}</p>
         </form>
         <template #footer><button type="submit" form="create-operator" class="btn btn--primary" :disabled="busy">{{busy ? 'Добавляем…' : 'Создать аккаунт'}}</button></template>
+      </UiModal>
+      <UiModal :open="Boolean(restoring)" title="Восстановить доступ" @close="closeRestore">
+        <form id="restore-operator" class="form-grid" @submit.prevent="restore">
+          <p>Оператор {{restoring?.name}} войдёт с прежним логином. При первом входе он задаст свой пароль.</p>
+          <label class="field">Временный пароль<input v-model="temporaryPassword" class="input" type="password" required minlength="12" maxlength="256" autocomplete="new-password"></label>
+          <p v-if="actionError" class="field__error" role="alert">{{actionError}}</p>
+        </form>
+        <template #footer><button type="submit" form="restore-operator" class="btn btn--primary" :disabled="busy">Восстановить доступ</button></template>
       </UiModal>
       <UiModal :open="Boolean(disabling)" title="Отключить оператора" @close="!busy && (disabling=null)">
         <p><strong>{{disabling?.name}}</strong> потеряет доступ. Клиенты, доступные для обзвона, вернутся в общий пул. История сохранится.</p>
