@@ -98,6 +98,25 @@ class CustomerClientsTest(unittest.TestCase):
         bad_header = parse_file(self.file, self.context)
         self.assertEqual(bad_header["errors"][0]["code"], "UNKNOWN_HEADER")
 
+    def test_raw_export_preserves_the_anonymous_key_and_account_status(self):
+        formats = [
+            ([HEADERS[0], "Код КЦР", None, "Название", "СЦ"],
+             ["AAA00001", None, None, "Тестовая компания", None]),
+            ([None, "Код КЦР", "Название", "СЦ", None],
+             ["AAA00001", None, "Тестовая компания", None, None]),
+        ]
+        for (headers, row), status in zip(formats, ["Дейсвующий", "Не действующий"]):
+            with self.subTest(headers=headers):
+                self.make_fixture([row + [status, "да", 123]],
+                                  headers=headers + ["Действует ли КЦР", "Блокировка в сервисе", "Долг за период"])
+                result = parse_file(self.file, self.context)
+                self.assertEqual(result["errors"], [])
+                self.assertEqual(result["rows"][0]["data"], {
+                    "external_id": "AAA00001",
+                    "name": "Тестовая компания",
+                    "active": status == "Дейсвующий",
+                })
+
     def test_kcr_mode_uses_seven_digit_code(self):
         self.make_fixture([
             [None, "1234567", "newcomer", "нет", "нет", "Смирнов"],

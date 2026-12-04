@@ -5,7 +5,7 @@ import { computed, defineComponent, reactive, ref, watch } from "vue";
 import { useClientFilters } from "../composables/useClientFilters.js";
 import { addToPool, takeClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
-import { archiveGroups, formatDate, meterClass, periods,store,periodLabel } from "../mock/data.js";
+import { archiveGroups, formatDate, meterClass, periods,store,periodLabel, accountDetails } from "../mock/data.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
@@ -46,7 +46,7 @@ export default defineComponent({
       const url = URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(csvCell).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
       const a=document.createElement("a");a.href=url;a.download="call-list.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
-    const isAdmin = computed(() => props.actor === "admin");
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
 
     const stageOptions = computed(() => [
       { value: "all", label: "Все этапы" },

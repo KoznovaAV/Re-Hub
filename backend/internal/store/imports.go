@@ -147,11 +147,6 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 	created, updated, rowsOK := 0, 0, 0
 	importErrors := append(append([]ParsedError{}, parserErrors...), domainErrors...)
 	for _, row := range rows {
-		active := true
-		if row.Active != nil {
-			active = *row.Active
-		}
-		inactive := !active
 		name := row.Name
 		if name == "" {
 			name = "Клиент " + row.ExternalID
@@ -161,15 +156,15 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		var inserted bool
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO clients (external_id, name, excluded, inactive, stage, source_key_mode, contact_details, updated_at)
-			VALUES ($1, $2, $3, $4, 'Не в работе', $5, $6, NOW())
+			VALUES ($1, $2, COALESCE($3::boolean,false), NOT COALESCE($4::boolean,true), 'Не в работе', $5, $6, NOW())
 			ON CONFLICT (external_id) DO UPDATE
 			SET name = CASE WHEN $7 THEN EXCLUDED.name ELSE clients.name END,
 				contact_details = COALESCE(EXCLUDED.contact_details, clients.contact_details),
-				excluded = EXCLUDED.excluded,
-				inactive = EXCLUDED.inactive,
+				excluded = COALESCE($3::boolean,clients.excluded),
+				inactive = NOT COALESCE($4::boolean,NOT clients.inactive),
 				updated_at = NOW()
 			RETURNING id::text, (xmax = 0) AS inserted`,
-			row.ExternalID, name, row.Excluded, inactive, sourceKeyMode, row.ContactDetails, row.Name != "").Scan(&clientID, &inserted); err != nil {
+			row.ExternalID, name, row.Excluded, row.Active, sourceKeyMode, row.ContactDetails, row.Name != "").Scan(&clientID, &inserted); err != nil {
 			return nil, fmt.Errorf("upsert client %s: %w", row.ExternalID, err)
 		}
 		if inserted {
@@ -177,12 +172,14 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		} else {
 			updated++
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM client_tags WHERE client_id = $1::uuid", clientID); err != nil {
-			return nil, err
-		}
-		for _, tag := range row.Tags {
-			if _, err := tx.Exec(ctx, "INSERT INTO client_tags (client_id, tag) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING", clientID, tag); err != nil {
+		if row.Tags != nil {
+			if _, err := tx.Exec(ctx, "DELETE FROM client_tags WHERE client_id = $1::uuid", clientID); err != nil {
 				return nil, err
+			}
+			for _, tag := range row.Tags {
+				if _, err := tx.Exec(ctx, "INSERT INTO client_tags (client_id, tag) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING", clientID, tag); err != nil {
+					return nil, err
+				}
 			}
 		}
 		rowsOK++
