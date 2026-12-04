@@ -249,11 +249,11 @@ export default defineComponent({
         <div class="callout__icon">!</div>
         <div>
           <div class="callout__title">Клиента нет в последнем срезе</div>
-          <div>Последний известный срез: {{ metrics.last ? periodLabel(metrics.last.period) : '—' }}, {{ metrics.unsent }} из {{ metrics.total }}. Клиент не удалён и не попадает в автоматический список. При следующем импорте проверьте, появился ли клиент в срезе.</div>
+          <div>За выбранный период нет актуальных показателей. Проверьте прежние срезы в истории клиента.</div>
         </div>
       </div>
 
-      <div v-if="metrics.inherited" class="callout callout--accent section">
+      <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent section">
         <div class="callout__icon">i</div>
         <div>
           <div class="callout__title">Всего документов унаследовано</div>
@@ -292,8 +292,8 @@ export default defineComponent({
             </div>
             <UiEmpty v-else icon="☎" title="Событий пока нет" text="Первый звонок появится здесь." />
           </UiCard>
-          <UiCard title="Документы выбранного периода" :subtitle="metrics.last ? periodLabel(metrics.last.period) : 'Нет наблюдения'">
-            <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.total ?? '-' }}</div>
+          <UiCard title="Документы выбранного периода" :subtitle="metrics.missing ? 'Нет наблюдения' : periodLabel(metrics.last.period)">
+            <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.missing ? '—' : (metrics.total ?? '—') }}</div>
             <div class="kv__key">Не передано</div><div class="kv__value">{{ metrics.missing ? 'Нет среза' : metrics.unsent }}</div>
             <div class="kv__key">Доля долга</div><div class="kv__value">{{ metrics.missing || metrics.share == null ? '-' : metrics.share + '%' }}</div>
             <div class="kv__key">Срок передачи</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : 'Не указан' }}</div></div>
@@ -374,9 +374,9 @@ export default defineComponent({
               </div>
               <div v-if="metrics.missing" class="callout callout--warning">
                 <div class="callout__icon">?</div>
-                <div><strong>Нет в выгрузке.</strong> Не интерпретируйте пропуск как «долга нет».</div>
+                <div><strong>Нет в актуальном срезе.</strong> Количество непереданных документов неизвестно.</div>
               </div>
-              <div v-if="metrics.inherited" class="callout callout--accent">
+              <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent">
                 <div class="callout__icon">i</div>
                 <div><strong>Неполный срез.</strong> «Всего» взято из предыдущего среза того же периода, доля пересчитана.</div>
               </div>

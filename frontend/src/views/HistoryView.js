@@ -122,7 +122,7 @@ export default defineComponent({
                   <div class="table__secondary mono">{{ row.client.externalId }}</div>
                 </td>
                 <td class="table__num">{{ row.metrics.previous ? row.metrics.previous.unsent : '—' }}</td>
-                <td class="table__num">{{ row.metrics.unsent }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : row.metrics.unsent }}</td>
                 <td class="table__num">
                   <span :class="row.metrics.delta < 0 ? 'change--good' : row.metrics.delta > 0 ? 'change--bad' : ''">{{ row.metrics.delta > 0 ? '+' : '' }}{{ row.metrics.delta }}</span>
                 </td>

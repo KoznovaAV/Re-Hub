@@ -168,9 +168,9 @@ export default defineComponent({
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary mono">{{ row.client.externalId }} · ИНН {{ row.client.inn }}</div>
                 </td>
-                <td class="table__num">{{ row.metrics.total ?? '—' }}</td>
-                <td class="table__num">{{ row.metrics.transferred ?? '—' }}</td>
-                <td class="table__num">{{ row.metrics.share == null ? '—' : row.metrics.share + '%' }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.total ?? '—') }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.transferred ?? '—') }}</td>
+                <td class="table__num">{{ row.metrics.missing || row.metrics.share == null ? '—' : row.metrics.share + '%' }}</td>
                 <td class="table__num">{{ row.client.promise ? formatDate(row.client.promise) : '—' }}</td>
                 <td><UiBadge tone="warning">{{ row.client.stage }}</UiBadge></td>
                 <td class="text-right">

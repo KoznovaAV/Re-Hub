@@ -218,14 +218,14 @@ export default defineComponent({
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary">ИНН {{ row.client.inn }}</div>
                 </td>
-                <td class="table__num">{{ row.metrics.total ?? '—' }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.total ?? '—') }}</td>
                 <td class="table__num">
-                  <div class="table__primary">{{ row.metrics.transferred ?? '—' }}</div>
-                  <div class="table__secondary">не передано {{ row.metrics.unsent }}</div>
+                  <div class="table__primary">{{ row.metrics.missing ? '—' : (row.metrics.transferred ?? '—') }}</div>
+                  <div v-if="!row.metrics.missing" class="table__secondary">не передано {{ row.metrics.unsent }}</div>
                 </td>
                 <td class="table__num">
-                  <div class="table__primary">{{ row.metrics.transferredPercent == null ? '—' : row.metrics.transferredPercent + '%' }}</div>
-                  <div class="meter">
+                  <div class="table__primary">{{ row.metrics.missing || row.metrics.transferredPercent == null ? '—' : row.metrics.transferredPercent + '%' }}</div>
+                  <div v-if="!row.metrics.missing && row.metrics.transferredPercent != null" class="meter">
                     <div class="meter__fill" :class="meterClass(row.metrics.transferredPercent)"></div>
                   </div>
                 </td>
