@@ -17,6 +17,29 @@ assert.ok(document.body.textContent.includes('Срез:'));
 assert.ok(document.querySelector('thead').textContent.includes('Тип клиента'));
 assert.ok(!document.querySelector('thead').textContent.includes('Статус'));
 assert.ok([...document.querySelectorAll('option')].some(o=>o.value==='vip'&&o.textContent==='ВИП'));
+const originalClients = store.clients;
+store.reportPeriod = '2026Q3';
+const sampleClient = originalClients[0];
+store.clients = [
+  { ...sampleClient, id: 'no-history', externalId: 'TEST-NO-HISTORY', history: [] },
+  { ...sampleClient, id: 'old-history', externalId: 'TEST-OLD-HISTORY', history: [
+    { period: '2026Q2', date: '2026-07-20', total: 40, unsent: 7, observed: true },
+  ] },
+  { ...sampleClient, id: 'complete-current', externalId: 'TEST-COMPLETE', history: [
+    { period: '2026Q3', date: '2026-12-01', total: 40, unsent: 0, observed: true },
+  ] },
+];
+await tick();
+const clientRow = code => [...document.querySelectorAll('tbody tr')].find(row => row.textContent.includes(code));
+for (const code of ['TEST-NO-HISTORY', 'TEST-OLD-HISTORY']) {
+  const row = clientRow(code);
+  assert.deepEqual([...row.cells].slice(3, 6).map(cell => cell.textContent.trim()), ['—', '—', '—']);
+  assert.ok(row.textContent.includes('Нет наблюдения'));
+  assert.equal(row.querySelector('.meter'), null);
+}
+assert.ok(clientRow('TEST-COMPLETE').textContent.includes('не передано 0'));
+assert.ok(clientRow('TEST-COMPLETE').textContent.includes('100%'));
+store.clients = originalClients;
 store.reportPeriod='2026Q2';await tick();
 const amount=document.querySelector('input[type="number"]');amount.value='20';amount.dispatchEvent(new window.Event('input',{bubbles:true}));await tick();
 assert.ok(document.querySelectorAll('tbody tr').length>0);

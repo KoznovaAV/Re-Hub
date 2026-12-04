@@ -56,6 +56,10 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
+		if fileError.Code == "UNEXPECTED_SHEETS" {
+			writeError(w, 422, "INVALID_FILE", "Во вкладке «Клиенты» нужен справочник с листом «Все КЦР». Для выгрузки остатков выберите вкладку «Срез».")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_FILE", fileError.Message)
 		return
 	}
@@ -71,7 +75,7 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 			Name:           data.Name,
 			ContactDetails: data.ContactDetails,
 			Tags:           data.Tags,
-			Excluded:       data.Excluded != nil && *data.Excluded,
+			Excluded:       data.Excluded,
 			Active:         data.Active,
 			SourceRow:      row.Source.Row,
 			SourceSheet:    row.Source.Sheet,
@@ -150,6 +154,10 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
+		if fileError.Code == "PERIOD_SCOPE_MISMATCH" {
+			writeError(w, 422, "INVALID_FILE", "Листы файла не соответствуют периодам среза. Для справочника «Все КЦР» выберите вкладку «Клиенты».")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_FILE", fileError.Message)
 		return
 	}

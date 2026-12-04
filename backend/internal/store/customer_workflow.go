@@ -3,10 +3,31 @@ package store
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
+
+// Lock accounts before clients, using the same order during transfers and deactivation.
+func lockActiveOperators(ctx context.Context, tx pgx.Tx, actor, target string) error {
+	ids := []string{actor}
+	if target != "" && target != actor {
+		ids = append(ids, target)
+	}
+	var count int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+		SELECT id FROM users WHERE id=ANY($1::text[]::uuid[]) AND role='operator' AND disabled_at IS NULL
+		ORDER BY id FOR SHARE
+	) active`, ids).Scan(&count)
+	if err != nil {
+		return err
+	}
+	if count != len(ids) {
+		return ErrForbidden
+	}
+	return nil
+}
 
 // Transfer and release are explicit operator actions. A row lock serializes them
 // with contact updates, so a former owner cannot write after a transfer.
@@ -16,6 +37,9 @@ func (s *Store) Transfer(ctx context.Context, externalID, actor, target string) 
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockActiveOperators(ctx, tx, actor, target); err != nil {
+		return nil, err
+	}
 	var id, owner string
 	err = tx.QueryRow(ctx, `SELECT id::text,COALESCE(assigned_to::text,'') FROM clients WHERE external_id=$1 AND NOT inactive AND NOT excluded AND stage<>'Закрыт' FOR UPDATE`, externalID).Scan(&id, &owner)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -26,23 +50,6 @@ func (s *Store) Transfer(ctx context.Context, externalID, actor, target string) 
 	}
 	if owner != actor {
 		return nil, ErrForbidden
-	}
-	var operator bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND role='operator')`, actor).Scan(&operator)
-	if err != nil {
-		return nil, err
-	}
-	if !operator {
-		return nil, ErrForbidden
-	}
-	if target != "" {
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1::uuid AND role='operator')`, target).Scan(&operator)
-		if err != nil {
-			return nil, err
-		}
-		if !operator {
-			return nil, ErrForbidden
-		}
 	}
 	var assigned any
 	if target != "" {

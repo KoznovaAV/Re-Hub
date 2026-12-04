@@ -2,7 +2,7 @@ import TablePager, { useTablePage } from '../components/TablePager.js';
 import UiIcon from '../components/UiIcon.js';
 import { callSummary } from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
-import { clientMetrics, formatDate, store, periodLabel } from "../mock/data.js";
+import { clientMetrics, formatDate, store, periodLabel, accountDetails } from "../mock/data.js";
 import { takeClient, takeOverClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
@@ -20,9 +20,9 @@ export default defineComponent({
   },
   emits: ["open-client"],
   setup(props) {
-    const tab = ref(props.actor === "admin" ? "work" : "mine");
+    const tab = ref(accountDetails(props.actor)?.role === "admin" ? "work" : "mine");
     const loading = reactive({});
-    const isAdmin = computed(() => props.actor === "admin");
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
     const tabs = [
       {value:"mine",label:"Мои клиенты"},
       { value: "work", label: "В работе" },
@@ -168,9 +168,9 @@ export default defineComponent({
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary mono">{{ row.client.externalId }} · ИНН {{ row.client.inn }}</div>
                 </td>
-                <td class="table__num">{{ row.metrics.total ?? '—' }}</td>
-                <td class="table__num">{{ row.metrics.transferred ?? '—' }}</td>
-                <td class="table__num">{{ row.metrics.share == null ? '—' : row.metrics.share + '%' }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.total ?? '—') }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.transferred ?? '—') }}</td>
+                <td class="table__num">{{ row.metrics.missing || row.metrics.share == null ? '—' : row.metrics.share + '%' }}</td>
                 <td class="table__num">{{ row.client.promise ? formatDate(row.client.promise) : '—' }}</td>
                 <td><UiBadge tone="warning">{{ row.client.stage }}</UiBadge></td>
                 <td class="text-right">

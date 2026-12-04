@@ -145,7 +145,7 @@ def main():
         expect(button("Ассистент")).to_have_count(0)
         shot("client-card")
         button("Передать оператору").click()
-        page.get_by_label("Ответственный оператор").select_option("operator-b")
+        page.get_by_label("Ответственный оператор").select_option(label="Оператор Б")
         button("Передать").click()
         expect(page.get_by_role("dialog")).to_have_count(0)
         button("Выйти").click()

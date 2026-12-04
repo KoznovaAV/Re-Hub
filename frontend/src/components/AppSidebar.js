@@ -1,11 +1,11 @@
 import { computed, ref } from 'vue';
-import { store } from '../mock/data.js';
+import { accountDetails, store } from '../mock/data.js';
 import BrandMark from './BrandMark.js';
 import UiIcon from './UiIcon.js';
 
 const links = [
   ['dashboard', 'Главная'], ['clients', 'Клиенты'], ['work', 'Работа с клиентами'],
-  ['history', 'История и аналитика'], ['import', 'Импорт данных'],
+  ['history', 'История и аналитика'], ['import', 'Импорт данных'], ['operators', 'Операторы'],
 ];
 export default {
   components: { BrandMark, UiIcon },
@@ -14,7 +14,7 @@ export default {
   setup(props,{emit}) {
     const menuOpen=ref(false);
     function navigate(id) {menuOpen.value=false; emit('navigate',id);}
-    return { menuOpen, navigate, store, items: computed(() => links.filter(([id]) => props.actor === 'admin' || id === 'work')) };
+    return { menuOpen, navigate, store, items: computed(() => links.filter(([id]) => id === 'work' || (accountDetails(props.actor)?.role === 'admin' && (id !== 'operators' || store.session)))) };
   },
   template: `
     <aside class="sidebar">

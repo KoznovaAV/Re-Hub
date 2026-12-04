@@ -345,6 +345,10 @@ func (s *Server) takeClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	client, err := s.store.Take(r.Context(), r.PathValue("external_id"), actorID(r))
+	if errors.Is(err, store.ErrForbidden) {
+		writeError(w, 403, "OPERATOR_REQUIRED", "Оператор недоступен")
+		return
+	}
 	if errors.Is(err, store.ErrConflict) {
 		current, _ := s.store.GetClient(r.Context(), r.PathValue("external_id"))
 		message := "Client is already in progress"
@@ -383,6 +387,10 @@ func (s *Server) takeOverClient(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	client, err := s.store.TakeOver(r.Context(), r.PathValue("external_id"), actorID(r))
+	if errors.Is(err, store.ErrForbidden) {
+		writeError(w, 403, "OPERATOR_REQUIRED", "Оператор недоступен")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, "CLIENT_NOT_FOUND", "Assigned active client not found")
 		return
