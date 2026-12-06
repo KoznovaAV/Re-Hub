@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+type InvalidInput struct{ Message string }
+
+func (e *InvalidInput) Error() string { return e.Message }
+
 type Source struct {
 	Sheet  string  `json:"sheet"`
 	Row    int     `json:"row"`
@@ -127,6 +131,13 @@ func (c *Client) Parse(ctx context.Context, filePath string, parseContext map[st
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		var invalid struct{ Message string }
+		if err := json.Unmarshal(payload, &invalid); err != nil || invalid.Message == "" {
+			invalid.Message = "Проверьте выбранный формат файла и параметры импорта."
+		}
+		return nil, &InvalidInput{Message: invalid.Message}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("parser returned %d: %s", resp.StatusCode, strings.TrimSpace(string(payload)))

@@ -49,7 +49,7 @@ func TestCustomerRequirementsPersistThroughAPI(t *testing.T) {
 	date := func(value string) time.Time { d, _ := time.Parse("2006-01-02", value); return d }
 	save := func(day string, rows []store.ParsedRow) {
 		t.Helper()
-		if _, e := data.SaveSnapshot(ctx, "customer-requirements-test", []string{"2026Q3"}, date(day), demoAdminID, len(rows), rows, nil); e != nil {
+		if _, e := data.SaveSnapshot(ctx, "customer-requirements-test", "customer_october_tabs_v1", []string{"2026Q3"}, date(day), demoAdminID, len(rows), rows, nil); e != nil {
 			t.Fatal(e)
 		}
 	}

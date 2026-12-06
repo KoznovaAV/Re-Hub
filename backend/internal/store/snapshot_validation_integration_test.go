@@ -40,7 +40,7 @@ func TestSnapshotDomainRulesAndPartialPersistence(t *testing.T) {
 	}
 	save := func(d string, rows []ParsedRow) *ImportResult {
 		t.Helper()
-		v, e := s.SaveSnapshot(ctx, "p-domain-test", []string{"2026Q3"}, day(d), "", len(rows), rows, nil)
+		v, e := s.SaveSnapshot(ctx, "p-domain-test", "customer_october_tabs_v1", []string{"2026Q3"}, day(d), "", len(rows), rows, nil)
 		if e != nil {
 			t.Fatal(e)
 		}

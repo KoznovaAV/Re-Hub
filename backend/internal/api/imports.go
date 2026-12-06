@@ -51,8 +51,7 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.parser.Parse(r.Context(), path, context)
 	if err != nil {
-		log.Printf("parse clients: %v", err)
-		writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
+		writeImportParseError(w, err)
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
@@ -64,6 +63,13 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	layout, _ := context["layout"].(map[string]any)
+	columns, _ := layout["columns"].(map[string]any)
+	keyField := "anonymous_id"
+	if result.KeyMode == "kcr" {
+		keyField = "kcr_code"
+	}
+	keyColumn, _ := columns[keyField].(string)
 	rows := make([]store.NewClientData, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		var data parser.ClientData
@@ -83,7 +89,7 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 				if row.Source.Column != nil {
 					return *row.Source.Column
 				}
-				return ""
+				return keyColumn
 			}(),
 		})
 	}
@@ -149,8 +155,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.parser.Parse(r.Context(), path, context)
 	if err != nil {
-		log.Printf("parse snapshot: %v", err)
-		writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
+		writeImportParseError(w, err)
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
@@ -162,6 +167,11 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	layout, _ := context["layout"].(map[string]any)
+	columns, _ := layout["columns"].(map[string]any)
+	keyColumn, _ := columns["external_id"].(string)
+	totalColumn, _ := columns["total_docs"].(string)
+	unsentColumn, _ := columns["unsent_docs"].(string)
 	rows := make([]store.ParsedRow, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		var data parser.SnapshotData
@@ -169,6 +179,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		rows = append(rows, store.ParsedRow{
+			KeyColumn: keyColumn, TotalColumn: totalColumn, UnsentColumn: unsentColumn,
 			ExternalID: data.ExternalID,
 			PeriodCode: data.PeriodCode,
 			TotalDocs:  data.TotalDocs,
@@ -187,7 +198,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("preview") == "true" {
 		out := []map[string]any{}
 		for _, row := range validRows {
-			out = append(out, map[string]any{"row": row.Row, "externalId": row.ExternalID, "total": row.TotalDocs, "unsent": row.NotSent, "inherited": row.TotalSourceID != "", "inheritedTotal": func() *int {
+			out = append(out, map[string]any{"row": row.Row, "period": row.PeriodCode, "externalId": row.ExternalID, "total": row.TotalDocs, "unsent": row.NotSent, "inherited": row.TotalSourceID != "", "inheritedTotal": func() *int {
 				if row.TotalSourceID != "" {
 					return row.TotalDocs
 				}
@@ -201,7 +212,8 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "PARTIAL_IMPORT_REQUIRES_CONSENT", "Confirm importing valid rows separately")
 		return
 	}
-	importResult, err := s.store.SaveSnapshot(r.Context(), name, scope, snapshotDate, actorID(r), result.NonemptyRowCount, validRows, errorsList)
+	profile, _ := context["mapping_profile"].(string)
+	importResult, err := s.store.SaveSnapshot(r.Context(), name, profile, scope, snapshotDate, actorID(r), result.NonemptyRowCount, validRows, errorsList)
 	if err != nil {
 		log.Printf("save snapshot: %v", err)
 		writeError(w, http.StatusInternalServerError, "IMPORT_ERROR", "Could not save snapshot")
@@ -318,6 +330,9 @@ func snapshotContext(r *http.Request) (map[string]any, time.Time, error) {
 		}
 	}
 	if len(scope) == 0 {
+		if context["mapping_profile"] == "explicit_columns_v1" {
+			return nil, time.Time{}, fmt.Errorf("Укажите период для выбранного листа.")
+		}
 		scope = []string{"Y2025", "2026Q1", "2026Q2", "2026Q3"}
 	}
 	context["period_scope"] = scope
@@ -444,4 +459,14 @@ func writeImportResult(w http.ResponseWriter, result *store.ImportResult) {
 			"errors":       result.Errors,
 		},
 	})
+}
+
+func writeImportParseError(w http.ResponseWriter, err error) {
+	var invalid *parser.InvalidInput
+	if errors.As(err, &invalid) {
+		writeError(w, 422, "INVALID_CONTEXT", invalid.Message)
+		return
+	}
+	log.Printf("parse import: %v", err)
+	writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
 }

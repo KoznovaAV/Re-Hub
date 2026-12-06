@@ -254,7 +254,7 @@ paths:
     post:
       tags:
       - Slices
-      summary: Загрузить срез из Excel (4 вкладки, ParserResult v1)
+      summary: Загрузить срез из Excel стандартного формата или по выбранным колонкам
       parameters:
       - $ref: '#/components/parameters/ActorHeader'
       - $ref: '#/components/parameters/RoleHeader'
@@ -285,7 +285,7 @@ paths:
                   description: Коды периодов через запятую; по умолчанию Y2025,2026Q1,2026Q2,2026Q3
                 context:
                   type: string
-                  description: JSON ImportContext v1; поля можно передать отдельными form-полями
+                  description: JSON ImportContext v1. Профиль explicit_columns_v1 принимает один лист и один период.
                 accept_partial:
                   type: string
                   enum:
@@ -485,7 +485,7 @@ paths:
                   format: binary
                 context:
                   type: string
-                  description: JSON ImportContext v1 с file_kind=clients
+                  description: JSON ImportContext v1 с file_kind=clients. Профиль explicit_columns_v1 принимает заданный лист и колонки.
                 accept_partial:
                   type: string
                   enum:
@@ -1665,7 +1665,7 @@ components:
           type: array
           items:
             type: object
-            description: 'clients: row, externalId, name, action. snapshot: row, externalId, total, unsent, inherited,
+            description: 'clients: row, externalId, name, action. snapshot: row, externalId, period, total, unsent, inherited,
               inheritedTotal, status.'
         errors:
           type: array
