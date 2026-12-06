@@ -21,12 +21,13 @@ import UiEmpty from "../components/UiEmpty.js";
 import UiInput from "../components/UiInput.js";
 import UiSelect from "../components/UiSelect.js";
 import UiModal from "../components/UiModal.js";
+import LetterDialog from './LetterDialog.js';
 
 const EVENT_ICONS = { call: "☎", email: "✉", comment: "✎", system: "⚙", slice: "▤", claim: "!" };
 
 export default defineComponent({
   name: "ClientCardView",
-  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect, UiModal },
+  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect, UiModal, LetterDialog },
   props: {
     clientId: { type: String, required: true },
     clients: { type: Array, required: true },
@@ -44,6 +45,8 @@ export default defineComponent({
     const canCompleteCycle = computed(() => canAct.value && !metrics.value?.missing && metrics.value?.unsent === 0);
     const loading = reactive({});
     const callOpen = ref(false);
+    const letterOpen = ref(false);
+    const operatorName = computed(() => accountDetails(props.actor)?.name || '');
     const transferOpen = ref(false), actionOpen = ref(false), target = ref('');
     const transferBusy = ref(false);
     const operatorOptions = computed(() => Object.entries(store.session ? store.operatorDirectory : users)
@@ -172,6 +175,20 @@ export default defineComponent({
     async function release(){const r=await releaseClient(client.value.id,props.actor);if(r.ok)pushToast('Клиент освобождён','Освобождение записано в истории');else pushToast('Не удалось освободить',r.message,'error');}
     async function saveAction(){const r=await addClientAction(client.value.id,{...actionForm},props.actor);if(r.ok){actionOpen.value=false;pushToast('Запись сохранена','Реквизиты письма добавлены в историю');}else pushToast('Не удалось сохранить',r.message,'error');}
 
+    async function recordLetter(subject) {
+      if (loading.letter || !canAct.value || cycle.value.completed) return;
+      loading.letter = true;
+      try {
+        const result = await addEvent(client.value.id, { type:'email', date:TODAY, comment:subject }, props.actor);
+        if (result.ok) {
+          letterOpen.value = false;
+          pushToast('Письмо отмечено отправленным', subject);
+        } else pushToast('Не удалось сохранить письмо', result.message, 'error');
+      } finally {
+        loading.letter = false;
+      }
+    }
+
     async function updateCycle() {
       if (loading.cycle || !canManageCycle.value || (!cycle.value.completed && !canCompleteCycle.value)) return;
       const reopen = cycle.value.completed;
@@ -210,6 +227,7 @@ export default defineComponent({
       cycle, canManageCycle, canCompleteCycle, updateCycle, cycleTitle, store,
       loading,
       callOpen, transferOpen, actionOpen,target,operatorOptions,openTransfer,transferBusy,transfer,release,actionForm,saveAction,promiseOptions,
+      letterOpen, operatorName, recordLetter,
       form,
       errors,
       claims,
@@ -257,6 +275,9 @@ export default defineComponent({
 
       <div class="client-overview section">
         <UiCard title="Связаться с клиентом" class="client-contact-card">
+          <template v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" #actions>
+            <UiButton size="sm" @click="letterOpen = true">Сформировать письмо</UiButton>
+          </template>
           <div v-if="client.contact.details" class="section">{{ client.contact.details }}</div>
           <div class="client-contact-grid">
             <div>
@@ -427,6 +448,7 @@ export default defineComponent({
         </div>
       </div>
 
+      <LetterDialog :open="letterOpen" :busy="loading.letter" :client="client" :period="store.reportPeriod" :author="operatorName" @close="letterOpen = false" @record="recordLetter" />
       <UiModal :open="callOpen" title="Зафиксировать событие" :subtitle="client.name" @close="callOpen = false">
         <UiInput v-if="form.type === 'call' && form.result === 'Перенос'" v-model="form.callbackOn" type="date" label="Дата повторного звонка" :error="errors.promise" />
         <div class="stack">
