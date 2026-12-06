@@ -1,6 +1,7 @@
 import {mutateClient,request,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { eligibleForCall } from "../composables/call-list.mjs";
-import { store, users, TODAY, LATEST_PERIOD } from "./data.js";
+import { store, users, TODAY, LATEST_PERIOD, clientMetrics } from "./data.js";
+import { cycleTitle, workCycle } from "../composables/work-cycle.mjs";
 
 const wait = (ms = 650) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -9,7 +10,7 @@ function userOf(actorId) {
 }
 
 export async function takeClient(clientId, actorId) {
- if(store.live)return mutateClient(clientId,"/take",{},actorId);
+ if(store.live)return mutateClient(clientId,"/take?period="+encodeURIComponent(store.reportPeriod),{},actorId);
   await wait(420);
   const client = store.clients.find((item) => item.id === clientId);
   if (!client) return { ok: false, code: "NOT_FOUND", message: "Клиент не найден." };
@@ -77,6 +78,7 @@ export async function addEvent(clientId, payload, actorId) {
   if(actorId==='admin'||client.owner!==actorId)return {ok:false,message:"Взаимодействие фиксирует назначенный оператор."};
   if(payload.stage)return {ok:false,message:"Результат звонка не меняет этап работы автоматически."};
   const call=payload.type==='call';
+  if(call&&workCycle(client, store.reportPeriod).completed)return {ok:false,message:'Сначала возобновите обзвон.'};
   if(!['call','email','comment'].includes(payload.type))return {ok:false,message:"Неизвестный тип события."};
   if(!call&&(payload.result||payload.promise||payload.callbackOn))return {ok:false,message:'Поля звонка не относятся к письму или комментарию.'};
   if(call&&!['Дозвон','Недозвон','Перенос','Не тот контакт','Не тот администратор','Обещание','Отказ'].includes(payload.result))return {ok:false,message:"Укажите статус звонка."};
@@ -85,7 +87,7 @@ export async function addEvent(clientId, payload, actorId) {
   if(!validDate(eventDate)||eventDate>TODAY)return {ok:false,message:'Укажите корректную дату события не позже сегодня.'};
   if(call&&payload.result==='Перенос'&&(!validDate(payload.callbackOn)||payload.callbackOn<eventDate))return {ok:false,message:"Укажите дату повторного звонка не раньше сегодня."};
   if(call&&payload.result==='Обещание'&&(!validDate(payload.promise)||payload.promise<eventDate))return {ok:false,message:"Укажите срок передачи документов."};
-  const event={id:crypto.randomUUID(),type:payload.type,date:eventDate,promiseLabel:payload.promiseLabel||null,
+  const event={id:crypto.randomUUID(),type:payload.type,date:eventDate,createdAt:new Date().toISOString(),promiseLabel:payload.promiseLabel||null,
     title:call?'Звонок':payload.type==='email'?'Письмо':'Комментарий',
     text:payload.comment||(call?payload.result:'Без комментария'),author:userOf(actorId).name,
     result:call?payload.result:null,promise:call&&payload.result==='Обещание'?payload.promise:null,
@@ -94,6 +96,29 @@ export async function addEvent(clientId, payload, actorId) {
  client.events.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   if(event.promise&&!client.events.some(e=>e!==event&&e.promise&&e.date>event.date))client.promise=event.promise;
   return {ok:true,event};
+}
+
+export async function changeWorkCycle(id, period, action, actor) {
+  if (store.live) return mutateClient(id, '/work-cycle', { period, action }, actor);
+  const client = store.clients.find(item => item.id === id);
+  if (!client) return { ok:false, message:'Клиент не найден' };
+  if ((actor === 'admin' && action !== 'reopen') || (actor !== 'admin' && client.owner !== actor)) {
+    return { ok:false, message:'Действие недоступно для вашей роли' };
+  }
+  if (client.active === false || client.inactive || client.excluded || client.stage === 'Закрыт') {
+    return { ok:false, message:'Клиент недоступен для обзвона' };
+  }
+  const complete = action === 'complete';
+  if (workCycle(client, period).completed === complete) return { ok:true };
+  const metrics = clientMetrics(client, period);
+  if (complete && (metrics.missing || metrics.unsent !== 0)) {
+    return { ok:false, message:'Для завершения нужен актуальный срез с нулём непереданных документов' };
+  }
+  const result = complete ? 'cycle_completed' : 'cycle_reopened';
+  client.events.unshift({ id:crypto.randomUUID(), type:'system', period, result, date:TODAY,
+    createdAt:new Date().toISOString(), title:cycleTitle(result), author:userOf(actor).name,
+    sliceDate:complete ? metrics.last.date : null });
+  return { ok:true };
 }
 
 export async function addToPool(ids,actor=store.actor) {

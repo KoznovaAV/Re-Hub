@@ -1,11 +1,12 @@
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import UiIcon from '../components/UiIcon.js';
+import { nextWorkAction, workCycle } from "../composables/work-cycle.mjs";
 import { callSummary } from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
-import { clientMetrics, formatDate, store, periodLabel, accountDetails } from "../mock/data.js";
+import { clientMetrics, formatDate, store, periods, TODAY, accountDetails } from "../mock/data.js";
 import { takeClient, takeOverClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
-import UiCard from "../components/UiCard.js";
+import UiSelect from "../components/UiSelect.js";
 import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
 import UiEmpty from "../components/UiEmpty.js";
@@ -13,34 +14,49 @@ import UiTabs from "../components/UiTabs.js";
 
 export default defineComponent({
   name: "WorkView",
-  components: { TablePager, UiIcon, UiCard, UiBadge, UiButton, UiEmpty, UiTabs },
+  components: { TablePager, UiIcon, UiSelect, UiBadge, UiButton, UiEmpty, UiTabs },
   props: {
     clients: { type: Array, required: true },
     actor: { type: String, required: true },
+    tab: { type: String, default: "" },
   },
-  emits: ["open-client"],
-  setup(props) {
-    const tab = ref(accountDetails(props.actor)?.role === "admin" ? "work" : "mine");
+  emits: ["open-client", "update:tab"],
+  setup(props, { emit }) {
     const loading = reactive({});
     const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
+    const tab = computed({ get: () => props.tab || (isAdmin.value ? "work" : "mine"), set: value => emit("update:tab", value) });
+    const compactQueue = computed(() => ['due', 'completed'].includes(tab.value));
+    const showOwner = computed(() => isAdmin.value || !compactQueue.value);
+    const period = computed({ get: () => store.reportPeriod, set: value => { store.reportPeriod = value; } });
     const tabs = [
       {value:"mine",label:"Мои клиенты"},
       { value: "work", label: "В работе" },
+      { value: "due", label: "Требует действия" },
       { value: "free", label: "Свободные" },
+      { value: "completed", label: "Завершённые" },
     ];
 
-    const rows = computed(() => props.clients.map((client) => ({ client, metrics: clientMetrics(client,store.reportPeriod) })));
-    const workRows = computed(() => rows.value.filter(({ client }) => Boolean(client.owner) && (tab.value !== "mine" || client.owner === props.actor)));
+    const rows = computed(() => props.clients.map(client => {
+      const metrics = clientMetrics(client, period.value);
+      const cycle = workCycle(client, period.value);
+      return { client, metrics, cycle, next: nextWorkAction(client, period.value, metrics, cycle, TODAY) };
+    }));
+    const ownOrAdmin = ({ client }) => isAdmin.value || client.owner === props.actor;
+    const workRows = computed(() => rows.value.filter(({ client, cycle }) => client.owner && !cycle.completed));
+    const dueRows = computed(() => rows.value.filter(row => row.next && ownOrAdmin(row))
+      .sort((a, b) => a.next.date.localeCompare(b.next.date) || a.client.name.localeCompare(b.client.name, 'ru')));
+    const completedRows = computed(() => rows.value.filter(row => row.cycle.completed && ownOrAdmin(row)));
     const freeRows = computed(() => rows.value.filter(({ client, metrics }) => metrics.free && client.pool));
     const search = ref('');
     const current = computed(() => {
-      const queue = tab.value === 'free' ? freeRows.value : workRows.value;
+      const queues = { work: workRows.value, free: freeRows.value, due: dueRows.value, completed: completedRows.value };
+      const queue = tab.value === 'mine' ? workRows.value.filter(ownOrAdmin) : queues[tab.value];
       const query = search.value.trim().toLowerCase();
       return query ? queue.filter(({client}) => [client.name,client.externalId,client.inn].some(value => String(value ?? '').toLowerCase().includes(query))) : queue;
     });
 
     function lastInteraction(client) {
-      return client.events[0]?.date ?? null;
+      return client.events.find(event => ['call', 'email', 'comment'].includes(event.type))?.date ?? null;
     }
 
     function lastCall(client) {
@@ -66,14 +82,16 @@ export default defineComponent({
 
     return {
       tab,
+      compactQueue, showOwner,
       tabs:computed(() => isAdmin.value ? tabs.filter(item => item.value !== "mine") : tabs),
       loading,
       isAdmin,
-      workRows,
+      period, periodOptions:computed(() => periods.map(item => ({ value:item.code, label:item.label }))),
       freeRows,
-      ...useTablePage(current,[tab,search]), search, current, store, periodLabel,
-      mineCount:computed(() => props.clients.filter(c => c.owner===props.actor).length),
-      ownedCount:computed(() => props.clients.filter(c => c.owner).length),
+      dueCount:computed(() => dueRows.value.length),
+      ...useTablePage(current,[tab,search,period]), search, current,
+      mineCount:computed(() => workRows.value.filter(ownOrAdmin).length),
+      emptyTitle:computed(() => ({ due:'Нет действий на сегодня', completed:'Завершённых обзвонов за период нет' })[tab.value] ?? 'Нет клиентов в работе'),
       lastInteraction,
       lastCall,
       take,
@@ -86,15 +104,15 @@ export default defineComponent({
       <div class="page__header">
         <div class="page__header-copy">
           <h1>Работа с клиентами</h1>
-          <p class="page__subtitle">{{ periodLabel(store.reportPeriod) }} · {{isAdmin ? "Очереди операторов" : "Ваши клиенты и общий пул"}}</p>
+          <p class="page__subtitle">{{isAdmin ? "Очереди операторов" : "Ваши клиенты и общий пул"}}</p>
         </div>
-
+        <UiSelect v-model="period" :options="periodOptions" label="Период документов" />
       </div>
 
-      <div class="metrics-strip section">
-        <article class="metric"><span class="metric-icon lilac"><UiIcon name="work"/></span><span>{{isAdmin ? 'Закреплено за операторами' : 'Закреплено за вами'}}</span><b>{{isAdmin ? ownedCount : mineCount}}</b></article>
+      <div class="metrics-strip section work-metrics">
+        <article class="metric"><span class="metric-icon lilac"><UiIcon name="work"/></span><span>{{isAdmin ? 'В работе у операторов' : 'В работе у вас'}}</span><b>{{mineCount}}</b></article>
         <article class="metric"><span class="metric-icon amber"><UiIcon name="inbox"/></span><span>Свободно в пуле</span><b>{{freeRows.length}}</b></article>
-        <article class="metric"><span class="metric-icon slate"><UiIcon name="clients"/></span><span>Доступно клиентов</span><b>{{clients.length}}</b></article>
+        <article class="metric"><span class="metric-icon slate"><UiIcon name="clients"/></span><span>Требует действия</span><b>{{dueCount}}</b></article>
       </div>
       <div class="queue-tabs"><UiTabs v-model="tab" :tabs="tabs"/>
         <input v-model="search" class="input queue-search" type="search" aria-label="Поиск в очереди" placeholder="Название, ИНН или код КЦР"/>
@@ -102,15 +120,19 @@ export default defineComponent({
       <p v-if="search" class="slice-line" aria-live="polite">Найдено: {{current.length}}</p>
       <div v-if="tab !== 'free'" class="card">
         <div class="table-wrap">
-          <table class="table table--wide table--compact">
+          <table :class="['table table--compact', compactQueue ? 'work-summary-table' : 'table--wide']">
             <thead>
               <tr>
                 <th>Клиент</th>
-                <th>Ответственный</th>
-                <th>Последнее взаимодействие</th>
-                <th>Результат звонка</th>
-                <th>Обещанный срок</th>
-                <th>Статус</th>
+                <th v-if="showOwner">{{ compactQueue ? 'Оператор' : 'Ответственный' }}</th>
+                <th v-if="tab === 'due'">Следующее действие</th>
+                <th v-else-if="tab === 'completed'">Завершение</th>
+                <template v-else>
+                  <th>Последнее взаимодействие</th>
+                  <th>Результат звонка</th>
+                  <th>Обещанный срок</th>
+                  <th>Статус</th>
+                </template>
                 <th></th>
               </tr>
             </thead>
@@ -120,16 +142,22 @@ export default defineComponent({
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary mono">{{ row.client.externalId }} · {{row.metrics.missing ? 'Нет среза' : row.metrics.unsent + ' / ' + (row.metrics.total ?? '—')}}</div>
                 </td>
-                <td>{{ row.metrics.ownerName }}</td>
-                <td>{{ lastInteraction(row.client) ? formatDate(lastInteraction(row.client)) : '—' }}</td>
-                <td>{{ lastCall(row.client) }}</td>
-                <td class="table__num">
-                  {{ row.client.promise ? formatDate(row.client.promise) : '—' }}
-                  <div v-if="callSummary(row.client).callbackOn">Перезвонить: {{ formatDate(callSummary(row.client).callbackOn) }}</div>
+                <td v-if="showOwner">{{ row.metrics.ownerName }}</td>
+                <td v-if="compactQueue">
+                  <div class="table__primary">{{ row.next?.label || row.cycle.event.title }}</div>
+                  <div class="table__secondary">{{ formatDate(row.next?.date || row.cycle.event.date) }}<template v-if="tab === 'completed'"> · {{ row.cycle.event.author }}</template></div>
                 </td>
-                <td><UiBadge :tone="row.client.stage === 'В работе' ? 'accent' : 'warning'">{{ row.client.stage }}</UiBadge></td>
+                <template v-else>
+                  <td>{{ lastInteraction(row.client) ? formatDate(lastInteraction(row.client)) : '—' }}</td>
+                  <td>{{ lastCall(row.client) }}</td>
+                  <td class="table__num">
+                    {{ row.client.promise ? formatDate(row.client.promise) : '—' }}
+                    <div v-if="callSummary(row.client).callbackOn">Перезвонить: {{ formatDate(callSummary(row.client).callbackOn) }}</div>
+                  </td>
+                  <td><UiBadge :tone="row.client.stage === 'В работе' ? 'accent' : 'warning'">{{ row.client.stage }}</UiBadge></td>
+                </template>
                 <td class="text-right">
-                  <UiButton v-if="isAdmin" size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton>
+                  <UiButton v-if="isAdmin || tab === 'completed'" size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton>
                   <UiButton
                     v-else-if="row.client.owner !== actor"
                     size="sm"
@@ -141,7 +169,7 @@ export default defineComponent({
                 </td>
               </tr>
               <tr v-if="!current.length">
-                <td colspan="7"><UiEmpty icon="▤" :title="search ? 'Совпадений нет' : 'Нет клиентов в работе'"  :text="search ? 'Измените запрос в поиске.' : isAdmin ? 'Здесь появятся закреплённые за операторами клиенты.' : 'Откройте вкладку «Свободные», чтобы взять клиента.'" /></td>
+                <td :colspan="compactQueue ? (showOwner ? 4 : 3) : 7"><UiEmpty icon="▤" :title="search ? 'Совпадений нет' : emptyTitle" /></td>
               </tr>
             </tbody>
           </table>

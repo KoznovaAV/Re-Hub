@@ -42,6 +42,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/take", s.takeClient)
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/take-over", s.takeOverClient)
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/events", s.addEvent)
+	mux.HandleFunc("POST /api/v1/clients/{external_id}/work-cycle", s.setWorkCycle)
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/release", s.releaseClient)
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/reassign", s.reassignClient)
 	mux.HandleFunc("POST /api/v1/clients/{external_id}/actions", s.addClientAction)
@@ -345,7 +346,7 @@ func (s *Server) takeClient(w http.ResponseWriter, r *http.Request) {
 	if !s.ready(w) {
 		return
 	}
-	client, err := s.store.Take(r.Context(), r.PathValue("external_id"), actorID(r))
+	client, err := s.store.Take(r.Context(), r.PathValue("external_id"), actorID(r), r.URL.Query().Get("period"))
 	if errors.Is(err, store.ErrForbidden) {
 		writeError(w, 403, "OPERATOR_REQUIRED", "Оператор недоступен")
 		return
@@ -469,6 +470,10 @@ func (s *Server) addEvent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	event, err := s.store.AddEvent(r.Context(), r.PathValue("external_id"), actorID(r), input)
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, 409, "WORK_CYCLE_COMPLETED", "Обзвон за этот период завершён. Сначала возобновите работу.")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, "CLIENT_NOT_FOUND", "Client not found")
 		return

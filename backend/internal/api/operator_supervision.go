@@ -13,8 +13,16 @@ import (
 )
 
 func (s *Sessions) restoreOperator(w http.ResponseWriter, r *http.Request) {
+	s.setOperatorTemporaryPassword(w, r, true)
+}
+
+func (s *Sessions) resetOperatorPassword(w http.ResponseWriter, r *http.Request) {
+	s.setOperatorTemporaryPassword(w, r, false)
+}
+
+func (s *Sessions) setOperatorTemporaryPassword(w http.ResponseWriter, r *http.Request, restore bool) {
 	if !isAdmin(r) {
-		writeError(w, 403, "FORBIDDEN", "Восстанавливать операторов может только администратор")
+		writeError(w, 403, "FORBIDDEN", "Только администратор может выдавать временный пароль")
 		return
 	}
 	var id pgtype.UUID
@@ -37,16 +45,16 @@ func (s *Sessions) restoreOperator(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		writeError(w, 500, "DB_ERROR", "Не удалось восстановить оператора")
+		writeError(w, 500, "DB_ERROR", "Не удалось выдать временный пароль")
 		return
 	}
 	defer tx.Rollback(ctx)
 	account := operatorAccount{ID: id.String(), Status: "pending"}
 	err = tx.QueryRow(ctx, `UPDATE users SET disabled_at=NULL, password_hash=$2, must_change_password=true
-		WHERE id=$1 AND role='operator' AND disabled_at IS NOT NULL
-		RETURNING COALESCE(NULLIF(display_name,''),username), username`, id, hash).Scan(&account.Name, &account.Username)
+		WHERE id=$1 AND role='operator' AND (disabled_at IS NOT NULL)=$3
+		RETURNING COALESCE(NULLIF(display_name,''),username), username`, id, hash, restore).Scan(&account.Name, &account.Username)
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, 409, "OPERATOR_UNAVAILABLE", "Доступ можно восстановить только отключённому оператору")
+		writeError(w, 409, "OPERATOR_UNAVAILABLE", "Статус учётной записи изменился. Обновите список операторов.")
 		return
 	}
 	if err == nil {
@@ -56,7 +64,7 @@ func (s *Sessions) restoreOperator(w http.ResponseWriter, r *http.Request) {
 		err = tx.Commit(ctx)
 	}
 	if err != nil {
-		writeError(w, 500, "DB_ERROR", "Не удалось восстановить оператора")
+		writeError(w, 500, "DB_ERROR", "Не удалось выдать временный пароль")
 		return
 	}
 	writeJSON(w, 200, account)
@@ -73,6 +81,7 @@ func (s *Server) distributePool(w http.ResponseWriter, r *http.Request) {
 	var form struct {
 		IDs       []string `json:"ids"`
 		Operators []string `json:"operator_ids"`
+		Counts    []int    `json:"counts"`
 		Period    string   `json:"period"`
 		Preview   *bool    `json:"preview"`
 	}
@@ -89,7 +98,28 @@ func (s *Server) distributePool(w http.ResponseWriter, r *http.Request) {
 		}
 		form.Operators[i] = id.String()
 	}
-	result, err := s.store.DistributeClients(r.Context(), form.IDs, form.Operators, form.Period, actorID(r), *form.Preview)
+	var counts map[string]int
+	if form.Counts != nil {
+		total := 0
+		counts = make(map[string]int, len(form.Operators))
+		if len(form.Counts) != len(form.Operators) {
+			writeError(w, 422, "INVALID_DISTRIBUTION", "Укажите количество для каждого оператора")
+			return
+		}
+		for i, count := range form.Counts {
+			if count < 0 || count > len(form.IDs) {
+				writeError(w, 422, "INVALID_DISTRIBUTION", "Укажите целое число от 0 до числа выбранных клиентов")
+				return
+			}
+			counts[form.Operators[i]] = count
+			total += count
+		}
+		if total != len(form.IDs) || len(counts) != len(form.Operators) {
+			writeError(w, 422, "INVALID_DISTRIBUTION", "Распределите всех выбранных клиентов без повторов операторов")
+			return
+		}
+	}
+	result, err := s.store.DistributeClients(r.Context(), form.IDs, form.Operators, form.Period, actorID(r), *form.Preview, counts)
 	switch {
 	case errors.Is(err, store.ErrConflict):
 		writeError(w, 409, "DISTRIBUTION_CHANGED", "Кто-то из клиентов или операторов больше недоступен. Обновите список и проверьте выбор.")
