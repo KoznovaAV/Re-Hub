@@ -146,13 +146,21 @@ export default {
         <p>{{error}}</p><UiButton variant="secondary" @click="refresh">Повторить загрузку</UiButton>
       </div>
       <div v-else class="card table-scroll">
-        <table class="table">
-          <thead><tr><th>Имя</th><th>Логин</th><th>Статус</th><th>Действия</th></tr></thead>
+        <table class="table table--wide operator-table">
+          <thead>
+            <tr>
+              <th scope="col">Имя</th>
+              <th scope="col">Логин</th>
+              <th scope="col">Статус</th>
+              <th scope="col" class="operator-table__actions">Действия</th>
+            </tr>
+          </thead>
           <tbody>
             <tr v-for="operator in visible" :key="operator.id">
-              <td>{{operator.name}}</td><td>{{operator.username}}</td>
+              <td class="operator-table__name">{{operator.name}}</td>
+              <td class="operator-table__name">{{operator.username}}</td>
               <td><UiBadge :tone="statusTones[operator.status]">{{statusLabels[operator.status]}}</UiBadge></td>
-              <td><div class="row row--wrap operator-actions">
+              <td class="operator-table__actions"><div class="row row--wrap operator-actions">
                 <UiButton v-if="operator.status === 'disabled'" size="sm" variant="secondary" @click="openRestore(operator)">Восстановить</UiButton>
                 <template v-else>
                   <UiButton size="sm" variant="secondary" @click="openRestore(operator)">Сбросить пароль</UiButton>
