@@ -91,7 +91,7 @@ export default defineComponent({
 
       </div>
 
-      <div class="metrics-strip section">
+      <div class="metrics-strip section work-metrics">
         <article class="metric"><span class="metric-icon lilac"><UiIcon name="work"/></span><span>{{isAdmin ? 'Закреплено за операторами' : 'Закреплено за вами'}}</span><b>{{isAdmin ? ownedCount : mineCount}}</b></article>
         <article class="metric"><span class="metric-icon amber"><UiIcon name="inbox"/></span><span>Свободно в пуле</span><b>{{freeRows.length}}</b></article>
         <article class="metric"><span class="metric-icon slate"><UiIcon name="clients"/></span><span>Доступно клиентов</span><b>{{clients.length}}</b></article>

@@ -210,6 +210,8 @@ def parse_file(file_path, context):
         return file_error("INVALID_XLSX", "The XLSX package could not be opened")
 
     try:
+        if book.sheetnames == ["1-3 кв 25"]:
+            return file_error("LEGACY_DEBT_WORKBOOK", "Лист «1-3 кв 25» содержит исторические статусы и проценты долга. Используйте последнюю выгрузку КЦР и срез от 20 октября.")
         if book.sheetnames != [SHEET_NAME]:
             return file_error(
                 "UNEXPECTED_SHEETS",

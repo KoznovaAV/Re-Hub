@@ -1,5 +1,6 @@
 import { computed, defineComponent } from "vue";
 import { clientMetrics, formatDate, store } from "../mock/data.js";
+import { badgeToneFor } from '../composables/debt-status.mjs';
 import UiCard from "../components/UiCard.js";
 import UiStat from "../components/UiStat.js";
 import UiBadge from "../components/UiBadge.js";
@@ -29,7 +30,7 @@ export default defineComponent({
         .sort((a, b) => Math.abs(b.metrics.delta) - Math.abs(a.metrics.delta)),
     );
 
-    return { ...useTablePage(changes), store, slices, latest, previous, totalDelta, changes, formatDate };
+    return { ...useTablePage(changes), store, slices, latest, previous, totalDelta, changes, formatDate, badgeToneFor };
   },
   template: `
     <div class="page">
@@ -126,7 +127,7 @@ export default defineComponent({
                 <td class="table__num">
                   <span :class="row.metrics.delta < 0 ? 'change--good' : row.metrics.delta > 0 ? 'change--bad' : ''">{{ row.metrics.delta > 0 ? '+' : '' }}{{ row.metrics.delta }}</span>
                 </td>
-                <td><UiBadge :tone="row.metrics.delta < 0 ? 'success' : row.metrics.delta > 0 ? 'danger' : 'neutral'">{{ row.metrics.dynamics }}</UiBadge></td>
+                <td><UiBadge :tone="badgeToneFor(row.metrics.dynamics)">{{ row.metrics.dynamics }}</UiBadge></td>
                 <td class="text-right"><UiButton size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton></td>
               </tr>
               <tr v-if="!changes.length">

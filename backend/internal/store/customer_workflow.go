@@ -112,17 +112,20 @@ func (s *Store) AddToPool(ctx context.Context, ids []string, period string, acto
 }
 
 type ClientAction struct {
-	ID       string    `json:"id"`
-	Kind     string    `json:"kind"`
-	Number   string    `json:"number"`
-	Date     time.Time `json:"date"`
-	Status   string    `json:"status"`
-	Comment  string    `json:"comment"`
-	AuthorID string    `json:"author_id"`
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Number     string    `json:"number"`
+	Date       time.Time `json:"date"`
+	Status     string    `json:"status"`
+	Comment    string    `json:"comment"`
+	AuthorID   string    `json:"author_id"`
+	AuthorName string    `json:"author_name"`
 }
 
 func (s *Store) Actions(ctx context.Context, clientID string) ([]ClientAction, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text,kind,letter_number,letter_date,status,comment,author_id::text FROM client_actions WHERE client_id=$1::uuid ORDER BY letter_date DESC,created_at DESC`, clientID)
+	rows, err := s.pool.Query(ctx, `SELECT a.id::text,a.kind,a.letter_number,a.letter_date,a.status,a.comment,a.author_id::text,
+		COALESCE(NULLIF(u.display_name,''),u.username) FROM client_actions a JOIN users u ON u.id=a.author_id
+		WHERE a.client_id=$1::uuid ORDER BY a.letter_date DESC,a.created_at DESC`, clientID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +133,7 @@ func (s *Store) Actions(ctx context.Context, clientID string) ([]ClientAction, e
 	out := []ClientAction{}
 	for rows.Next() {
 		var a ClientAction
-		if err = rows.Scan(&a.ID, &a.Kind, &a.Number, &a.Date, &a.Status, &a.Comment, &a.AuthorID); err != nil {
+		if err = rows.Scan(&a.ID, &a.Kind, &a.Number, &a.Date, &a.Status, &a.Comment, &a.AuthorID, &a.AuthorName); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -148,7 +151,8 @@ func (s *Store) AddAction(ctx context.Context, externalID, actor string, a Clien
 	}
 	defer tx.Rollback(ctx)
 	var clientID string
-	err = tx.QueryRow(ctx, `SELECT c.id::text FROM clients c WHERE c.external_id=$1 AND EXISTS(SELECT 1 FROM users WHERE id=$2::uuid AND role='admin') FOR UPDATE`, externalID, actor).Scan(&clientID)
+	err = tx.QueryRow(ctx, `SELECT c.id::text, COALESCE(NULLIF(u.display_name,''),u.username) FROM clients c
+		JOIN users u ON u.id=$2::uuid AND u.role='admin' WHERE c.external_id=$1 FOR UPDATE OF c`, externalID, actor).Scan(&clientID, &a.AuthorName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrForbidden
 	}

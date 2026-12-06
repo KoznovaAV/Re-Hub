@@ -1,7 +1,9 @@
 """Browser and API acceptance on a disposable database with synthetic customers."""
 import os
+from io import BytesIO
 from uuid import uuid4
 
+from openpyxl import Workbook, load_workbook
 from playwright.sync_api import expect, sync_playwright
 
 from run_qa import Api, BASE, OPERATOR_1, OPERATOR_2, PERIOD, TODAY, import_clients, import_snapshot, prepare
@@ -13,6 +15,14 @@ def main():
     with temp:
         import_clients(admin_api, root)
         import_snapshot(admin_api, root, "snapshot_1")
+        workbook = load_workbook(root / "clients.xlsx")
+        workbook.active["A3"] = "=NA()"
+        error_xlsx = BytesIO()
+        workbook.save(error_xlsx)
+    workbook = Workbook()
+    workbook.active.title = "1-3 кв 25"
+    historical_xlsx = BytesIO()
+    workbook.save(historical_xlsx)
 
     password = os.environ["QA_SESSION_PASSWORD"]
     date = TODAY.isoformat()
@@ -49,7 +59,19 @@ def main():
         for page in (admin, first, second):
             expect(button(page, "Выйти")).to_be_visible(timeout=20000)
 
-        admin.get_by_role("navigation").get_by_role("button", name="Клиенты").click()
+        navigation = admin.get_by_role("navigation")
+        navigation.get_by_role("button", name="Импорт данных").click()
+        for filename, file, hint in (
+            ("history.xlsx", historical_xlsx, "Лист «1-3 кв 25» содержит исторические статусы"),
+            ("error.xlsx", error_xlsx, "Укажите проверенное исходное значение."),
+        ):
+            admin.locator('input[type="file"]').set_input_files({
+                "name": filename, "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "buffer": file.getvalue(),
+            })
+            expect(admin.get_by_text(hint, exact=False)).to_be_visible()
+        expect(admin.get_by_role("cell", name="A3", exact=True)).to_be_visible()
+        navigation.get_by_role("button", name="Клиенты").click()
         admin.get_by_label("Период документов").select_option(PERIOD)
         admin.get_by_label("Только кандидаты на обзвон").check()
         rows = admin.locator("tbody tr").filter(has_text="QAS")
@@ -61,11 +83,21 @@ def main():
         dialog = admin.get_by_role("dialog", name="Распределить клиентов")
         dialog.get_by_label("Оператор А").check()
         dialog.get_by_label("Оператор Б").check()
-        button(dialog, "Предпросмотр").click()
-        plan = dialog.get_by_role("list", name="Предпросмотр распределения")
-        expect(plan).to_contain_text("Оператор А: 2")
-        expect(plan).to_contain_text("Оператор Б: 1")
+        button(dialog, "Поровну").click()
+        first_quota = dialog.get_by_label("Клиентов: Оператор А")
+        second_quota = dialog.get_by_label("Клиентов: Оператор Б")
+        expect(first_quota).to_have_value("2")
+        expect(second_quota).to_have_value("1")
         assert call(admin, f"/clients/{codes[0]}")["data"].get("assigned_to") is None
+        first_quota.fill("1")
+        expect(dialog.get_by_text("Осталось распределить: 1")).to_be_visible()
+        expect(button(dialog, "Подтвердить распределение")).to_be_disabled()
+        call(admin, "/pool/distribute", 422, method="POST", data={
+            "ids": codes[:3], "operator_ids": [OPERATOR_1, OPERATOR_2],
+            "counts": [1, 1], "period": PERIOD, "preview": False,
+        })
+        second_quota.fill("2")
+        expect(dialog.get_by_text("Все выбранные клиенты распределены")).to_be_visible()
         button(dialog, "Подтвердить распределение").click()
         expect(admin.get_by_text("Клиенты распределены", exact=True)).to_be_visible()
 
@@ -73,10 +105,10 @@ def main():
         for code in codes[:3]:
             owner = call(admin, f"/clients/{code}")["data"]["assigned_to"]
             counts[owner] += 1
-        assert list(counts.values()) == [2, 1]
+        assert list(counts.values()) == [1, 2]
         admin.get_by_label("Только кандидаты на обзвон").uncheck()
         admin.get_by_label("Ответственный").select_option(OPERATOR_1)
-        expect(admin.locator("tbody tr").filter(has_text="QAS")).to_have_count(2)
+        expect(admin.locator("tbody tr").filter(has_text="QAS")).to_have_count(1)
         conflict = {"ids": [codes[0], codes[3]], "operator_ids": [OPERATOR_1],
                     "period": PERIOD, "preview": False}
         call(admin, "/pool/distribute", 409, method="POST", data=conflict)
@@ -100,6 +132,18 @@ def main():
         expect(admin.get_by_role("row").filter(has_text=code)).to_have_count(2)
         button(admin.get_by_role("row").filter(has_text=code).first, "Карточка").click()
         expect(admin.get_by_text("История срезов", exact=True)).to_be_visible()
+        expect(admin.locator(".client-overview").get_by_text("Работа с клиентом", exact=True)).to_be_visible()
+        admin.set_viewport_size({"width": 390, "height": 844})
+        assert admin.locator(".client-overview").evaluate("(el) => getComputedStyle(el).gridTemplateColumns.split(' ').length") == 1
+        admin.set_viewport_size({"width": 1280, "height": 720})
+
+        button(admin, "Претензия / санкция").click()
+        action = admin.get_by_role("dialog", name="Претензия или санкция")
+        expect(action.get_by_text("Клиент:", exact=False)).to_contain_text(code)
+        action.get_by_label("Номер официального письма").fill("QA-2")
+        button(action, "Сохранить запись").click()
+        expect(admin.get_by_text("Претензия № QA-2")).to_be_visible()
+        expect(admin.get_by_text("Внёс:", exact=False)).to_be_visible()
 
         account = call(admin, "/operators", 201, method="POST", data={
             "display_name": "Тестовый оператор", "username": username, "temporary_password": first_password,
@@ -130,6 +174,19 @@ def main():
         })
         call(restored, "/session/login", method="POST", data={"username": username, "password": final_password})
         assert call(restored, "/session")["id"] == account_id
+        call(first, f"/operators/{OPERATOR_2}/reset-password", 403, method="POST",
+             data={"temporary_password": restored_password})
+        admin.get_by_label("Статус учётной записи").select_option("active")
+        row = admin.get_by_role("row").filter(has_text="operator-b")
+        button(row, "Сбросить пароль").click()
+        dialog = admin.get_by_role("dialog", name="Сбросить пароль")
+        dialog.get_by_label("Временный пароль").fill(restored_password)
+        button(dialog, "Сбросить пароль").click()
+        expect(admin.get_by_text("Пароль сброшен", exact=True)).to_be_visible()
+        call(second, "/session", 401)
+        assert call(admin, f"/clients/{code}")["data"]["assigned_to"] == OPERATOR_2
+        call(second, "/session/login", method="POST", data={"username": "operator-b", "password": restored_password})
+        assert call(second, "/session")["must_change_password"]
         assert not errors, errors
         browser.close()
     print("Operator supervision: browser and API checks passed")

@@ -14,7 +14,7 @@ type DistributionCount struct {
 	Count int    `json:"count"`
 }
 
-func (s *Store) DistributeClients(ctx context.Context, codes, operatorIDs []string, period, actor string, preview bool) ([]DistributionCount, error) {
+func (s *Store) DistributeClients(ctx context.Context, codes, operatorIDs []string, period, actor string, preview bool, counts map[string]int) ([]DistributionCount, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -59,11 +59,21 @@ func (s *Store) DistributeClients(ctx context.Context, codes, operatorIDs []stri
 		return nil, ErrConflict
 	}
 
-	targets := make([]string, len(locked))
-	for i := range locked {
-		operator := &operators[i%len(operators)]
-		targets[i] = operator.ID
-		operator.Count++
+	targets := make([]string, 0, len(locked))
+	if counts == nil {
+		for i := range locked {
+			operator := &operators[i%len(operators)]
+			targets = append(targets, operator.ID)
+			operator.Count++
+		}
+	} else {
+		for i := range operators {
+			operator := &operators[i]
+			operator.Count = counts[operator.ID]
+			for range operator.Count {
+				targets = append(targets, operator.ID)
+			}
+		}
 	}
 	if preview {
 		return operators, nil

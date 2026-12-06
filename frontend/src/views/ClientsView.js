@@ -1,3 +1,4 @@
+import { badgeToneFor } from '../composables/debt-status.mjs';
 import DistributeClients from './DistributeClients.js';
 import { reloadWorkspace } from '../composables/live-api.js';
 import TablePager, { useTablePage } from '../components/TablePager.js';
@@ -123,13 +124,7 @@ export default defineComponent({
       }
     }
 
-    function badgeTone(row) {
-      if (row.metrics.missing) return "warning";
-      if (row.metrics.dynamics === "Уменьшается") return "success";
-      if (row.metrics.dynamics === "Растёт") return "danger";
-      if (row.metrics.dynamics === "Повторный") return "info";
-      return "neutral";
-    }
+
 
     return {
       ...filters,
@@ -150,7 +145,7 @@ export default defineComponent({
       toggle,
       take,
       pool, pooling, distribution, canDistribute, operatorEntries, openDistribution, onDistributed,
-      badgeTone,
+      badgeToneFor,
       formatDate,
       meterClass,
     };
@@ -260,7 +255,7 @@ export default defineComponent({
                     {{ row.metrics.delta > 0 ? '+' : '' }}{{ row.metrics.delta }}
                   </div>
                   <div v-else class="muted">—</div>
-                  <UiBadge :tone="badgeTone(row)">{{ row.metrics.dynamics }}</UiBadge>
+                  <UiBadge :tone="badgeToneFor(row.metrics.dynamics)">{{ row.metrics.dynamics }}</UiBadge>
                 </td>
                 <td>{{ clientTypeText(row.client) }}</td>
                 <td>{{ row.calls.status }}; звонков: {{ row.calls.count }}; недозвонов: {{ row.calls.missed }}</td>
