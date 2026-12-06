@@ -77,15 +77,22 @@ func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, da
 			e := rowError(r, code, message)
 			switch code {
 			case "UNSENT_GT_TOTAL", "INTEGER_OUT_OF_RANGE":
-				e.Column = "E"
+				e.Column = mappedColumn(r.UnsentColumn, "E")
 				e.RawValue = strconv.Itoa(r.NotSent)
 			case "TOTAL_MISSING_FIRST_OBSERVATION":
-				e.Column = "D"
+				e.Column = r.TotalColumn
+				if r.KeyColumn == "" {
+					e.Column = "D"
+				}
 			case "MISSING_KEY", "DUPLICATE_KEY", "CLIENT_UNKNOWN":
-				e.Column = "A"
+				e.Column = mappedColumn(r.KeyColumn, "A")
 				e.RawValue = r.ExternalID
 			case "PERIOD_OUT_OF_SCOPE", "PERIOD_UNKNOWN":
-				e.Column = "B"
+				if r.KeyColumn == "" {
+					e.Column = "B"
+				} else {
+					e.Column = ""
+				}
 				e.RawValue = r.PeriodCode
 			}
 			problems = append(problems, e)
@@ -94,4 +101,11 @@ func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, da
 		}
 	}
 	return valid, problems, nil
+}
+
+func mappedColumn(column, fallback string) string {
+	if column != "" {
+		return column
+	}
+	return fallback
 }

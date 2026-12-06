@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) SaveSnapshot(ctx context.Context, fileName string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError) (*ImportResult, error) {
+func (s *Store) SaveSnapshot(ctx context.Context, fileName, sourceProfile string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError) (*ImportResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -79,12 +79,12 @@ func (s *Store) SaveSnapshot(ctx context.Context, fileName string, scope []strin
 			}
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO slices (period_id, slice_date, uploaded_by, file_name, source_profile)
-				VALUES ($1::uuid, $2::date, NULLIF($3, '')::uuid, $4, 'customer_october_tabs_v1')
+				VALUES ($1::uuid, $2::date, NULLIF($3, '')::uuid, $4, $5)
 				ON CONFLICT (period_id, slice_date) DO UPDATE
 				SET uploaded_by = COALESCE(EXCLUDED.uploaded_by, slices.uploaded_by),
 					file_name = COALESCE(EXCLUDED.file_name, slices.file_name),
 					source_profile = COALESCE(EXCLUDED.source_profile, slices.source_profile)
-				RETURNING id::text`, periodID, date, userID, fileName).Scan(&sliceID); err != nil {
+				RETURNING id::text`, periodID, date, userID, fileName, sourceProfile).Scan(&sliceID); err != nil {
 				return nil, fmt.Errorf("create slice %s: %w", row.PeriodCode, err)
 			}
 			sliceIDs[row.PeriodCode] = sliceID

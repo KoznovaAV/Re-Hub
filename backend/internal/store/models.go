@@ -100,13 +100,14 @@ type NewClientData struct {
 }
 
 type ParsedRow struct {
-	TotalSourceID string
-	ExternalID    string
-	PeriodCode    string
-	TotalDocs     *int
-	NotSent       int
-	Sheet         string
-	Row           int
+	KeyColumn, TotalColumn, UnsentColumn string
+	TotalSourceID                        string
+	ExternalID                           string
+	PeriodCode                           string
+	TotalDocs                            *int
+	NotSent                              int
+	Sheet                                string
+	Row                                  int
 }
 
 type ParsedError struct {
