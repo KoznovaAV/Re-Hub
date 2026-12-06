@@ -12,8 +12,10 @@ from xml.etree.ElementTree import ParseError
 
 try:
     from .xlsx_limits import check_archive, WorkbookLimitError
+    from . import column_mapping
 except ImportError:
     from xlsx_limits import check_archive, WorkbookLimitError
+    import column_mapping
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
@@ -101,13 +103,11 @@ def validate_context(context):
     required = {"contract_version", "file_kind", "key_mode", "mapping_profile"}
     if not isinstance(context, dict) or not required <= context.keys():
         raise ValueError("Invalid clients context fields")
-    if context.keys() - required:
+    if context.keys() - required - {"layout"}:
         raise ValueError("Clients context must not include snapshot fields")
-    if (context["contract_version"], context["file_kind"], context["mapping_profile"]) != (
-        "1.0",
-        "clients",
-        PROFILE,
-    ):
+    if ((context["contract_version"], context["file_kind"]) != ("1.0", "clients")
+            or context["mapping_profile"] not in (PROFILE, column_mapping.PROFILE)
+            or ("layout" in context) != (context["mapping_profile"] == column_mapping.PROFILE)):
         raise ValueError("Unsupported contract, file kind or mapping profile")
     if context["key_mode"] not in ("anonymous", "kcr"):
         raise ValueError("Invalid key mode")
@@ -172,6 +172,12 @@ def parse_file(file_path, context):
     """Return ParserResult v1 for the KCR directory. Caller owns duplicates and writes."""
     validate_context(context)
     mode = context["key_mode"]
+    layout = context.get("layout")
+    key = "anonymous_id" if mode == "anonymous" else "kcr_code"
+    mapping = column_mapping.validate_layout(layout, set(HEADER_FIELDS.values()), {key}) if "layout" in context else None
+    sheet_name = layout["sheet"] if mapping else SHEET_NAME
+    header_row = layout["header_row"] if mapping else HEADER_ROW
+    data_start = header_row + 1
     result = {
         "contract_version": "1.0",
         "file_kind": "clients",
@@ -210,21 +216,23 @@ def parse_file(file_path, context):
         return file_error("INVALID_XLSX", "The XLSX package could not be opened")
 
     try:
-        if book.sheetnames == ["1-3 кв 25"]:
+        if not mapping and book.sheetnames == ["1-3 кв 25"]:
             return file_error("LEGACY_DEBT_WORKBOOK", "Лист «1-3 кв 25» содержит исторические статусы и проценты долга. Используйте последнюю выгрузку КЦР и срез от 20 октября.")
-        if book.sheetnames != [SHEET_NAME]:
+        if sheet_name not in book.sheetnames or (not mapping and book.sheetnames != [SHEET_NAME]):
             return file_error(
                 "UNEXPECTED_SHEETS",
-                f"Expected a single sheet named {SHEET_NAME!r}",
+                f"Лист «{sheet_name}» не найден." if mapping else f"Expected a single sheet named {SHEET_NAME!r}",
                 {"sheet": book.sheetnames[0] if book.sheetnames else SHEET_NAME, "row": 1, "column": None},
             )
-        sheet = book.active
-        header_cells = next(sheet.iter_rows(min_row=HEADER_ROW, max_row=HEADER_ROW), ())
+        sheet = book[sheet_name]
+        if mapping and not column_mapping.sheet_header_matches(sheet, header_row, mapping):
+            return file_error("INVALID_HEADER", "Проверьте строку заголовков и выбранные колонки.", {"sheet": sheet_name, "row": header_row, "column": None})
+        header_cells = next(sheet.iter_rows(min_row=header_row, max_row=header_row, max_col=max(mapping.values()) + 1 if mapping else None), ())
         if not header_cells:
             return file_error("INVALID_HEADER", "Header row is missing",
                               {"sheet": SHEET_NAME, "row": HEADER_ROW, "column": None})
 
-        columns = raw_directory_columns([normalized(cell.value) for cell in header_cells])
+        columns = mapping or raw_directory_columns([normalized(cell.value) for cell in header_cells])
         if columns is None:
             columns = {}
             seen_headers = set()
@@ -265,11 +273,14 @@ def parse_file(file_path, context):
                 )
 
         max_col = max(columns.values()) + 1
-        for index, cells in enumerate(sheet.iter_rows(min_row=DATA_START, max_col=max_col), DATA_START):
-            if all(cell.value is None for cell in cells):
+        for index, cells in enumerate(sheet.iter_rows(min_row=data_start, max_col=max_col), data_start):
+            if mapping and (index - header_row) * max_col > column_mapping.MAX_SCANNED_CELLS:
+                return file_error("ROW_LIMIT_EXCEEDED", "В выбранном диапазоне слишком много ячеек.")
+            used_cells = (cells[col] for col in columns.values()) if mapping else cells
+            if all(cell.value is None for cell in used_cells):
                 continue
             result["nonempty_row_count"] += 1
-            source_base = {"sheet": SHEET_NAME, "row": index}
+            source_base = {"sheet": sheet_name, "row": index}
             failures = []
             values = {}
 
@@ -357,6 +368,8 @@ def parse_file(file_path, context):
             if values.get("active") is not None:
                 data["active"] = values["active"]
             result["rows"].append({"source": source_base, "data": data})
+        if mapping and not result["nonempty_row_count"]:
+            return file_error("NO_DATA_ROWS", "Под заголовками нет строк для импорта.")
         return result
     except (ParseError, BadZipFile, KeyError, ValueError):
         result["rows"] = []

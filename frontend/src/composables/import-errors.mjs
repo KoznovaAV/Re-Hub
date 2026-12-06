@@ -41,6 +41,7 @@ const importHelp = new Map([
   ["UNSENT_GT_TOTAL", "Непереданных документов больше, чем всего. Сверьте оба числа с исходными данными."],
   ["INTEGER_OUT_OF_RANGE", "Число документов выходит за допустимые пределы. Проверьте значение."],
   ["INTEGER_REQUIRED", "Укажите целое число документов."],
+  ["PERCENT_NOT_COUNT", "В колонке указан процент. Для среза нужны исходные количества документов."],
   ["INVALID_INTEGER", "Укажите целое неотрицательное число документов."],
   ["INVALID_BOOLEAN", "Проверьте значение признака по формату справочника."],
   ["INVALID_TAGS", "Проверьте список признаков клиента."],
@@ -59,4 +60,24 @@ export function importErrorHelp(error) {
 export function importErrorCell(error) {
   if (error.row == null) return "—";
   return error.column ? error.column + error.row : "Строка " + error.row;
+}
+
+export function missingClients(errors) {
+  const clients = new Map();
+  for (const error of errors) {
+    if (error.code !== 'CLIENT_UNKNOWN' || !error.external_id) continue;
+    const client = clients.get(error.external_id) ?? { id: error.external_id, periods: new Set(), rows: new Set() };
+    if (error.period_code) client.periods.add(error.period_code);
+    if (error.sheet && error.row != null) client.rows.add(error.sheet + '!' + importErrorCell(error));
+    clients.set(client.id, client);
+  }
+  return [...clients.values()].sort((a, b) => a.id.localeCompare(b.id));
+}
+
+export function buildMissingClientsCsv(clients) {
+  const rows = [
+    ['ID клиента', 'Периоды', 'Листы и строки', 'Ответ поставщика'],
+    ...clients.map(client => [client.id, [...client.periods].sort().join(', '), [...client.rows].join(', '), '']),
+  ];
+  return rows.map(row => row.map(csvCell).join(';')).join('\r\n');
 }
