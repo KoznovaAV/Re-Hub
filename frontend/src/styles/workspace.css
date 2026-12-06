@@ -151,8 +151,15 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .operator-toolbar {margin-bottom: 14px}
 .operator-status-filter {max-width: 250px}
 .operator-activity-filter {align-items: flex-end}
-.operator-activity-filter .btn {min-height: 36px}
-.operator-actions {gap: 6px}
+.operator-activity-filter :is(.input, .btn) {min-height: 40px}
+.operator-calls {margin-top: var(--space-5)}
+.operator-calls h2, .operator-table__name {overflow-wrap: anywhere}
+.operator-calls__more {align-self: flex-start}
+.operator-table--calls {min-width: 30rem}
+.operator-table :is(th, td):first-child {padding-left: var(--space-4)}
+.operator-table td {text-align: left}
+.operator-table--summary .table__num, .operator-table .operator-table__actions {text-align: right}
+.operator-actions {justify-content: flex-end; gap: 6px}
 .table-scroll {max-width: 100%; overflow-x: auto}
 .distribution-layout {display: grid; gap: 12px}
 .distribution-table th:first-child {width: 95px}

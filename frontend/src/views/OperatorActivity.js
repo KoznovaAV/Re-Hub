@@ -1,7 +1,7 @@
 import { ref, watch } from 'vue';
 import UiButton from '../components/UiButton.js';
 import { request } from '../composables/live-api.js';
-import { TODAY } from '../mock/data.js';
+import { formatDate, TODAY } from '../mock/data.js';
 
 export default {
   components: { UiButton },
@@ -63,7 +63,7 @@ export default {
     }
 
     watch(date, loadSummary, { immediate: true });
-    return { date, summary, calls, selected, loading, callsLoading, error, callsError, more, loadSummary, showCalls };
+    return { date, summary, calls, selected, loading, callsLoading, error, callsError, more, loadSummary, showCalls, formatDate };
   },
   template: `
     <section class="section" aria-label="Работа операторов">
@@ -76,32 +76,63 @@ export default {
       <p v-else-if="!date">Выберите дату.</p>
       <p v-else-if="!summary.length">За этот день нет данных по операторам.</p>
       <div v-else class="card table-scroll">
-        <table class="table">
-          <thead><tr><th>Оператор</th><th>Клиентов с результатом</th><th>Попыток</th><th>Дозвонов</th><th>Недозвонов</th><th>Действия</th></tr></thead>
-          <tbody><tr v-for="operator in summary" :key="operator.id">
-            <td>{{operator.display_name}}</td><td>{{operator.clients}}</td><td>{{operator.calls}}</td>
-            <td>{{operator.reached}}</td><td>{{operator.missed}}</td>
-            <td><UiButton v-if="operator.calls" size="sm" variant="secondary" :aria-label="'Звонки: ' + operator.display_name" @click="showCalls(operator)">Звонки</UiButton></td>
-          </tr></tbody>
+        <table class="table table--wide operator-table operator-table--summary">
+          <thead>
+            <tr>
+              <th scope="col">Оператор</th>
+              <th scope="col" class="table__num">Клиентов с результатом</th>
+              <th scope="col" class="table__num">Попыток</th>
+              <th scope="col" class="table__num">Дозвонов</th>
+              <th scope="col" class="table__num">Недозвонов</th>
+              <th scope="col" class="operator-table__actions">Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="operator in summary" :key="operator.id">
+              <td class="operator-table__name">{{operator.display_name}}</td>
+              <td class="table__num">{{operator.clients}}</td>
+              <td class="table__num">{{operator.calls}}</td>
+              <td class="table__num">{{operator.reached}}</td>
+              <td class="table__num">{{operator.missed}}</td>
+              <td class="operator-table__actions">
+                <UiButton v-if="operator.calls" size="sm" variant="secondary" :aria-label="'Звонки: ' + operator.display_name" @click="showCalls(operator)">Звонки</UiButton>
+              </td>
+            </tr>
+          </tbody>
         </table>
       </div>
-      <div v-if="selected" class="section">
-        <h2>Звонки · {{selected.display_name}}</h2>
+      <section v-if="selected" class="stack operator-calls" aria-labelledby="operator-calls-title">
+        <h2 id="operator-calls-title">Звонки · {{selected.display_name}}</h2>
         <div v-if="calls.length" class="card table-scroll">
-          <table class="table">
-            <thead><tr><th>Клиент</th><th>Результат звонка</th><th>Дата перезвона</th><th></th></tr></thead>
-            <tbody><tr v-for="call in calls" :key="call.id">
-              <td>{{call.client_name || call.external_id}} <span v-if="call.client_name" class="muted small">{{call.external_id}}</span></td>
-              <td>{{call.result || '—'}}</td><td>{{call.callback_on || '—'}}</td>
-              <td><UiButton size="sm" variant="secondary" @click="$emit('open-client',call.client_id)">Карточка</UiButton></td>
-            </tr></tbody>
+          <table class="table operator-table operator-table--calls">
+            <thead>
+              <tr>
+                <th scope="col">Клиент</th>
+                <th scope="col">Результат звонка</th>
+                <th scope="col">Дата перезвона</th>
+                <th scope="col" class="operator-table__actions">Действия</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="call in calls" :key="call.id">
+                <td class="operator-table__name">
+                  <div class="table__primary">{{call.client_name || call.external_id}}</div>
+                  <div v-if="call.client_name && call.client_name !== call.external_id" class="table__secondary">{{call.external_id}}</div>
+                </td>
+                <td>{{call.result || '—'}}</td>
+                <td class="table__num">{{formatDate(call.callback_on)}}</td>
+                <td class="operator-table__actions">
+                  <UiButton size="sm" variant="secondary" @click="$emit('open-client', call.client_id)">Карточка</UiButton>
+                </td>
+              </tr>
+            </tbody>
           </table>
         </div>
         <p v-if="callsLoading" role="status">Загружаем звонки…</p>
         <p v-else-if="callsError" role="alert">{{callsError}}</p>
         <p v-else-if="!calls.length">Звонки за этот день отсутствуют.</p>
-        <UiButton v-if="more" size="sm" variant="secondary" :disabled="callsLoading" @click="showCalls(selected,true)">Ещё звонки</UiButton>
-      </div>
+        <UiButton v-if="more" class="operator-calls__more" size="sm" variant="secondary" :disabled="callsLoading" @click="showCalls(selected,true)">Ещё звонки</UiButton>
+      </section>
     </section>
   `,
 };
