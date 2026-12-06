@@ -180,14 +180,7 @@ export default defineComponent({
         </div>
         <p v-if="rangeError" class="field__error import-note" role="alert">{{ rangeError }}</p>
         <div class="row row--wrap row--between filters-actions">
-          <div class="row row--wrap">
-            <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />
-            <UiSelect v-model="owner" :options="ownerOptions" label="Ответственный" />
-            <label class="row small muted">
-              <input v-model="includeMissing" type="checkbox" />
-              Показывать клиентов без наблюдения
-            </label>
-          </div>
+          <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />
           <div class="row">
             <label><input v-model="callListOnly" type="checkbox" /> Только кандидаты на обзвон</label>
             <UiButton size="sm" variant="secondary" :disabled="!filtered.length" @click="exportList">Выгрузить список CSV</UiButton>
@@ -201,6 +194,13 @@ export default defineComponent({
       <DistributeClients :open="Boolean(distribution)" :entries="operatorEntries" :ids="distribution?.ids ?? []" :period="distribution?.period ?? ''" @close="distribution=null" @distributed="onDistributed" />
 
       <div class="card">
+        <div class="row row--wrap client-table-filters">
+          <UiSelect v-model="owner" :options="ownerOptions" label="Ответственный" />
+          <label class="row small client-table-filters__missing">
+            <input v-model="includeMissing" type="checkbox" />
+            Показывать клиентов без наблюдения
+          </label>
+        </div>
         <div class="table-wrap">
           <table class="table table--wide table--compact table--clients">
             <thead>

@@ -80,6 +80,15 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .table-pager,.table-pager>div {display:flex;align-items:center;gap:12px}.table-pager {justify-content:space-between;padding:8px 14px;border-top:1px solid var(--border)}
 .field__label,.field__hint,.small,.empty__text {font-size:13px}
 .filters-actions,.filters-actions>.row,.row--between {flex-wrap:wrap}.search__icon {display:none}.search .input {padding-left:12px}
+.client-table-filters {
+  align-items: flex-end;
+  column-gap: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.client-table-filters > .field {flex: 0 1 224px; min-width: 0}
+.client-table-filters__missing {min-height: 36px; color: var(--text-2)}
+.client-table-filters__missing input {flex: none}
 .clients-page>.card:last-child,.work-page>.card {overflow:hidden}
 .card.section.stack {padding:18px}.empty__icon {color:var(--accent);background:var(--accent-soft)}
 .card details summary {font-weight:550;cursor:pointer}
