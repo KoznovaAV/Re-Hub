@@ -67,7 +67,7 @@ export default {
   },
   template: `
     <section class="section" aria-label="Работа операторов">
-      <div class="row row--wrap">
+      <div class="row row--wrap operator-toolbar operator-activity-filter">
         <label class="field">Дата звонка<input class="input" type="date" v-model="date"></label>
         <UiButton variant="secondary" :disabled="!date || loading" @click="loadSummary">Обновить</UiButton>
       </div>

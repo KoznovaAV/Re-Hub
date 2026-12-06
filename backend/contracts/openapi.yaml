@@ -165,6 +165,35 @@ paths:
         '403': {description: Доступно только администратору}
         '409': {description: Учётная запись не отключена или недоступна}
         '422': {description: Недопустимый пароль}
+  /operators/{id}/reset-password:
+    post:
+      summary: Выдать временный пароль активному оператору
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [temporary_password]
+              properties:
+                temporary_password: {type: string, format: password, description: От 12 до 256 байт}
+      responses:
+        '200':
+          description: Временный пароль установлен. Назначения сохранены, действующие сеансы завершены.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperatorAccount'
+        '400': {description: Некорректный запрос}
+        '401': {description: Нет действующей сессии}
+        '403': {description: Доступно только администратору}
+        '409': {description: Учётная запись отключена или недоступна}
+        '422': {description: Недопустимый пароль}
   /operators/activity:
     get:
       summary: Сводка работы операторов или звонки конкретного оператора
@@ -1009,6 +1038,12 @@ paths:
                   maxItems: 100
                   uniqueItems: true
                   items: {type: string, format: uuid}
+                counts:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  description: Количество клиентов по порядку operator_ids. Сумма должна равняться числу выбранных клиентов. При отсутствии используется равномерная разбивка.
+                  items: {type: integer, minimum: 0, maximum: 5000}
                 preview:
                   type: boolean
                   description: При true рассчитать распределение без записи
@@ -1018,7 +1053,7 @@ paths:
         '401': {description: Нет действующей сессии}
         '403': {description: Только администратор}
         '409': {description: Один из выбранных клиентов или операторов недоступен}
-        '422': {description: Некорректный идентификатор оператора}
+        '422': {description: Некорректный идентификатор оператора или разбивка}
   /clients/{external_id}/reassign:
     post:
       tags:
@@ -1600,6 +1635,8 @@ components:
       type: object
       properties:
         id:
+          type: string
+        author_name:
           type: string
         client_id:
           type: string

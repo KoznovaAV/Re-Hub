@@ -1,3 +1,4 @@
+import { badgeToneFor } from '../composables/debt-status.mjs';
 import { fetchOperators } from '../composables/live-api.js';
 import {callSummary} from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
@@ -180,13 +181,7 @@ export default defineComponent({
       return "записей";
     }
 
-    function badgeToneFor(dynamics) {
-      if (dynamics === "Уменьшается") return "success";
-      if (dynamics === "Растёт") return "danger";
-      if (dynamics === "Нет наблюдения") return "warning";
-      if (dynamics === "Повторный") return "info";
-      return "neutral";
-    }
+
 
     return {
       client,
@@ -239,12 +234,54 @@ export default defineComponent({
         </div>
       </div>
 
-      <UiCard title="Связаться с клиентом" class="section">
-        <div v-if="client.contact.details" class="section">{{ client.contact.details }}</div>
- <div class="grid grid--2"><div><strong>{{ client.contact.name }}</strong><p><a v-if="client.contact.phone && client.contact.phone !== '—'" :href="'tel:'+client.contact.phone">{{ client.contact.phone }}</a><span v-else>Телефон не указан</span></p><a v-if="client.contact.email && client.contact.email !== '—'" :href="'mailto:'+client.contact.email">{{ client.contact.email }}</a><span v-else>Почта не указана</span></div>
-        <div><strong>Последний звонок</strong><p>{{ lastCall.status }}</p><p>Звонков: {{ lastCall.count }}. Недозвонов: {{ lastCall.missed }}.</p><p v-if="lastCall.lastDate">Дата звонка: {{ formatDate(lastCall.lastDate) }}</p><p v-if="lastCall.callbackOn">Перезвонить: {{ formatDate(lastCall.callbackOn) }}</p></div>
-        </div>
-      </UiCard>
+      <div class="client-overview section">
+        <UiCard title="Связаться с клиентом" class="client-contact-card">
+          <div v-if="client.contact.details" class="section">{{ client.contact.details }}</div>
+          <div class="client-contact-grid">
+            <div>
+              <strong>Контактное лицо</strong>
+              <p>{{ client.contact.name || 'Не указано' }}</p>
+              <p><a v-if="client.contact.phone && client.contact.phone !== '—'" :href="'tel:' + client.contact.phone">{{ client.contact.phone }}</a><span v-else>Телефон не указан</span></p>
+              <p><a v-if="client.contact.email && client.contact.email !== '—'" :href="'mailto:' + client.contact.email">{{ client.contact.email }}</a><span v-else>Почта не указана</span></p>
+            </div>
+            <div>
+              <strong>Последний звонок</strong>
+              <p>{{ lastCall.status }}</p>
+              <p>Звонков: {{ lastCall.count }}. Недозвонов: {{ lastCall.missed }}.</p>
+              <p v-if="lastCall.lastDate">Дата звонка: {{ formatDate(lastCall.lastDate) }}</p>
+              <p v-if="lastCall.callbackOn">Перезвонить: {{ formatDate(lastCall.callbackOn) }}</p>
+            </div>
+          </div>
+        </UiCard>
+        <UiCard title="Работа с клиентом">
+          <div class="kv">
+            <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
+            <div class="kv__key">Этап обзвона</div><div class="kv__value">{{ client.stage }}</div>
+          </div>
+        </UiCard>
+        <UiCard title="Претензии и санкции" :subtitle="claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей'">
+          <div v-if="claims.length" class="stack stack--sm section">
+            <div v-for="claim in claims" :key="claim.id" class="attention-item">
+              <div>
+                <div class="table__primary">Претензия № {{ claim.number }}</div>
+                <div class="table__secondary">{{ formatDate(claim.date) }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
+                <p v-if="claim.reason" class="small">{{ claim.reason }}</p>
+              </div>
+              <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
+            </div>
+          </div>
+          <div v-if="sanctions.length" class="stack stack--sm section">
+            <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
+              <div>
+                <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
+                <div class="table__secondary">{{ formatDate(sanction.date) }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
+                <p v-if="sanction.comment || sanction.amount" class="small">{{ sanction.comment || sanction.amount }}</p>
+              </div>
+              <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
+            </div>
+          </div>
+        </UiCard>
+      </div>
       <div v-if="metrics.missing" class="callout callout--warning section">
         <div class="callout__icon">!</div>
         <div>
@@ -334,34 +371,6 @@ export default defineComponent({
         </div>
 
         <div class="stack stack--lg">
-          <UiCard title="Работа с клиентом"><div class="kv">
-            <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
-            <div class="kv__key">Этап обзвона</div><div class="kv__value">{{ client.stage }}</div></div>
-            <p class="muted small">Клиента берёт оператор. Результат звонка сохраняется отдельно от этапа и активности клиента.</p>
-          </UiCard>
-
-          <UiCard title="Претензии и санкции" :subtitle="claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей'">
-            <div v-if="claims.length" class="stack stack--sm section">
-              <div v-for="claim in claims" :key="claim.id" class="attention-item">
-                <div>
-                  <div class="table__primary">Претензия № {{ claim.number }}</div>
-                  <div class="table__secondary">{{ formatDate(claim.date) }} · {{ claim.reason }}</div>
-                </div>
-                <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
-              </div>
-            </div>
-            <div v-if="sanctions.length" class="stack stack--sm section">
-              <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
-                <div>
-                  <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
-                  <div class="table__secondary">{{ formatDate(sanction.date) }} · {{ sanction.comment ?? sanction.amount }}</div>
-                </div>
-                <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
-              </div>
-            </div>
-            <UiEmpty v-if="!claims.length && !sanctions.length" icon="✓" title="Претензий нет" text="История претензий и санкций пуста." />
-          </UiCard>
-
           <UiCard v-if="client.previousClaim || metrics.overdue || metrics.missing || metrics.inherited" title="Что важно знать" soft>
             <div class="stack stack--sm small">
               <div v-if="client.previousClaim" class="callout callout--warning">
@@ -412,6 +421,7 @@ export default defineComponent({
         <template #footer><UiButton variant="secondary" @click="transferOpen=false">Отмена</UiButton><UiButton :disabled="!target" @click="transfer">Передать</UiButton></template>
       </UiModal>
       <UiModal :open="actionOpen" title="Претензия или санкция" @close="actionOpen=false">
+        <p class="small">Клиент: <strong>{{client.name}}</strong> · КЦР {{client.externalId}}</p>
         <UiSelect v-model="actionForm.kind" :options="[{value:'claim',label:'Претензия'},{value:'sanction',label:'Санкция'}]" label="Вид" />
         <UiInput v-model="actionForm.number" label="Номер официального письма" required />
         <UiInput v-model="actionForm.date" type="date" label="Дата официального письма" required />
