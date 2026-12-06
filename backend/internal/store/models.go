@@ -47,19 +47,20 @@ type Client struct {
 }
 
 type Event struct {
-	PromiseLabel string     `json:"promise_label,omitempty"`
-	CallbackOn   *time.Time `json:"callback_on,omitempty"`
-	PeriodCode   string     `json:"period_code,omitempty"`
-	ID           string     `json:"id"`
-	ClientID     string     `json:"client_id"`
-	Type         string     `json:"event_type"`
-	Date         time.Time  `json:"event_date"`
-	Result       string     `json:"result,omitempty"`
-	PromisedAt   *time.Time `json:"promised_at,omitempty"`
-	Comment      string     `json:"comment,omitempty"`
-	AuthorID     string     `json:"author_id,omitempty"`
-	AuthorName   string     `json:"author_name,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
+	CycleSliceDate *time.Time `json:"cycle_slice_date,omitempty"`
+	PromiseLabel   string     `json:"promise_label,omitempty"`
+	CallbackOn     *time.Time `json:"callback_on,omitempty"`
+	PeriodCode     string     `json:"period_code,omitempty"`
+	ID             string     `json:"id"`
+	ClientID       string     `json:"client_id"`
+	Type           string     `json:"event_type"`
+	Date           time.Time  `json:"event_date"`
+	Result         string     `json:"result,omitempty"`
+	PromisedAt     *time.Time `json:"promised_at,omitempty"`
+	Comment        string     `json:"comment,omitempty"`
+	AuthorID       string     `json:"author_id,omitempty"`
+	AuthorName     string     `json:"author_name,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type ListFilters struct {

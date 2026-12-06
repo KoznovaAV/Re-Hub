@@ -35,6 +35,7 @@ export default defineComponent({
     const actor = ref(store.signedIn ? store.actor : "admin");
     const lastList = ref("clients");
     const archiveGroup = ref("all");
+    const workTab = ref("");
 
     function scrollTop() {
       window.scrollTo({top:0, behavior:'instant'});
@@ -72,6 +73,7 @@ export default defineComponent({
  store.actor=value;
  if(store.live){store.clients=[];try{await reloadWorkspace();}catch(e){pushToast("Не удалось загрузить данные",e.message,"error");}}
       actor.value = value;
+      workTab.value = "";
       lastList.value = value === "admin" ? "clients" : "work";
       view.value = value === "admin" ? "dashboard" : "work";
       selectedId.value = "";
@@ -112,6 +114,7 @@ export default defineComponent({
       actor,
       lastList,
       archiveGroup,
+      workTab,
       loadInitial,
       clientCount: computed(() => store.clients.length),
       selectedClient,
@@ -187,6 +190,7 @@ export default defineComponent({
         />
         <WorkView
           v-else-if="view === 'work'"
+          v-model:tab="workTab"
           :key="actor"
           :clients="store.clients"
           :actor="actor"

@@ -767,6 +767,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/ActorHeader'
       - $ref: '#/components/parameters/RoleHeader'
+      - name: period
+        in: query
+        description: Отчётный период. По умолчанию используется последний загруженный период.
+        schema:
+          type: string
       responses:
         '200':
           description: Клиент взят в работу
@@ -1100,6 +1105,52 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
+  /clients/{external_id}/work-cycle:
+    post:
+      tags:
+      - Workflow
+      summary: Завершить или возобновить обзвон клиента за выбранный период
+      parameters:
+      - name: external_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/ActorHeader'
+      - $ref: '#/components/parameters/RoleHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [period, action]
+              properties:
+                period:
+                  type: string
+                action:
+                  type: string
+                  enum: [complete, reopen]
+      responses:
+        '200':
+          description: Состояние обзвона сохранено
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Отсутствует период или указано неизвестное действие
+        '403':
+          description: Завершение доступно ответственному оператору. Возобновление доступно ответственному оператору и администратору.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Клиент недоступен или актуальный срез не подтверждает нулевой остаток
+        '422':
+          description: Неизвестный отчётный период
   /clients/{external_id}/release:
     post:
       tags:
@@ -1540,6 +1591,10 @@ components:
         period_code:
           type: string
           nullable: true
+        cycle_slice_date:
+          type: string
+          format: date-time
+          description: Дата среза, по которому завершили обзвон
         comment:
           type: string
         author_name:
