@@ -1,6 +1,6 @@
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import UiIcon from '../components/UiIcon.js';
-import {buildErrorsCsv} from "../composables/import-errors.mjs";
+import {buildErrorsCsv, importErrorCell, importErrorHelp} from "../composables/import-errors.mjs";
 import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { importClients, importSlice, confirmClients, confirmSlice } from "../mock/api.js";
@@ -23,6 +23,8 @@ export default defineComponent({
  const pendingFile=ref(null),snapshotDate=ref(TODAY),contextText=ref(""),live=store.live;
     const step = ref("idle");
     const result = ref(null);
+    const fileError = ref("");
+    let fileRequest = 0;
     const doneSummary = ref(null);
     const loading = ref(false);
     const previewRows = computed(() => result.value?.rows ?? []);
@@ -71,10 +73,25 @@ export default defineComponent({
 
     async function onFile(file) {
       if (!file) return;
-      if(store.live){
-       pendingFile.value=file;step.value='loading';acceptPartial.value=false;
-       try{const data=await upload(file,tab.value,{preview:true,date:snapshotDate.value,context:contextText.value});result.value={...data,fileName:file.name,errors:data.errors??[]};step.value='preview';}
-       catch(e){step.value='idle';pushToast('Не удалось проверить файл',e.message,'error');}return;
+      if (live) {
+        const requestId = ++fileRequest;
+        pendingFile.value = file;
+        result.value = null;
+        doneSummary.value = null;
+        fileError.value = "";
+        step.value = "loading";
+        acceptPartial.value = false;
+        try {
+          const data = await upload(file, tab.value, { preview:true, date:snapshotDate.value, context:contextText.value });
+          if (requestId !== fileRequest) return;
+          result.value = { ...data, fileName:file.name, errors:data.errors ?? [] };
+          step.value = "preview";
+        } catch (error) {
+          if (requestId !== fileRequest) return;
+          fileError.value = error.message;
+          step.value = "idle";
+        }
+        return;
       }
       const name = file.name.toLowerCase();
       let kind = "success";
@@ -144,6 +161,8 @@ export default defineComponent({
     }
 
     function reset() {
+      ++fileRequest;
+      fileError.value = "";
       step.value = "idle";
       result.value = null;
       acceptPartial.value = false;
@@ -195,6 +214,7 @@ export default defineComponent({
 
     return {
       visibleRows, rowPage, rowPages, visibleErrors, errorPage, errorPages, size,
+      fileError, importErrorCell, importErrorHelp,
       tab,live,store,snapshotDate,contextText,
       step,
       result,
@@ -251,6 +271,9 @@ export default defineComponent({
         <div class="grid grid--sidebar section">
           <div class="stack stack--lg">
             <UiCard v-if="step === 'idle'" title="Загрузка файла" subtitle="Перетащите файл или выберите на диске">
+              <div v-if="fileError" class="callout callout--danger section" role="alert">
+                <div><strong>Не удалось проверить файл</strong><p>{{fileError}}</p></div>
+              </div>
               <div
                 :class="['dropzone', dragOver ? 'is-over' : '']"
                 @dragover.prevent="dragOver = true"
@@ -280,13 +303,13 @@ export default defineComponent({
               <div class="callout callout--danger">
                 <div class="callout__icon">!</div>
                 <div>
-                  <div class="callout__title">{{ result.errors[0]?.message }}</div>
+                  <div class="callout__title">{{ result.errors.length ? importErrorHelp(result.errors[0]) : 'Файл не прошёл проверку' }}</div>
                   <div>Исправьте файл и загрузите его снова. Частичное применение для этой ошибки запрещено.</div>
                 </div>
               </div>
               <div class="stack stack--sm section">
                 <div v-for="(error,index) in visibleErrors" :key="index" class="row row--between">
-                  <span>Строка {{ error.row }}, колонка {{ error.column }}</span>
+                  <span>{{ error.sheet || '—' }} · {{ importErrorCell(error) }}</span>
                   <UiBadge tone="danger">{{ error.code }}</UiBadge>
                 </div>
               </div>
@@ -359,13 +382,13 @@ export default defineComponent({
                 </div>
                 <div class="table-wrap">
                   <table class="table">
-                    <thead><tr><th>Строка</th><th>Колонка</th><th>Код</th><th>Причина</th></tr></thead>
+                    <thead><tr><th>Лист</th><th>Ячейка</th><th>Код</th><th>Что исправить в Excel</th></tr></thead>
                     <tbody>
                       <tr v-for="(error,index) in visibleErrors" :key="index">
-                        <td class="mono">{{ error.row }}</td>
-                        <td>{{ error.column }}</td>
+                        <td>{{ error.sheet || '—' }}</td>
+                        <td class="mono">{{ importErrorCell(error) }}</td>
                         <td><UiBadge tone="danger">{{ error.code }}</UiBadge></td>
-                        <td>{{ error.message }}</td>
+                        <td>{{ importErrorHelp(error) }}</td>
                       </tr>
                     </tbody>
                   </table>
@@ -411,9 +434,9 @@ export default defineComponent({
 
             <UiCard title="Правила импорта" soft>
               <div class="stack stack--sm small">
-                <div class="row row--top"><span class="badge badge--danger">1</span><span>Дубль кода КЦР в одном файле останавливает загрузку.</span></div>
+                <div class="row row--top"><span class="badge badge--danger">1</span><span>Дубли считаются ошибками. В срезе отклоняются все повторы одного клиента за один период.</span></div>
                 <div class="row row--top"><span class="badge badge--warning">2</span><span>Неизвестный код — ошибка строки, валидные строки можно принять.</span></div>
-                <div class="row row--top"><span class="badge badge--warning">3</span><span>#N/A отклоняется; поведение требует уточнения в ТЗ.</span></div>
+                <div class="row row--top"><span class="badge badge--warning">3</span><span>Строки с #N/A отклоняются. Проверьте указанные ячейки в исходном Excel.</span></div>
                 <div class="row row--top"><span class="badge badge--accent">4</span><span>Без поля «Всего» значение наследуется из прошлого среза.</span></div>
                 <div class="row row--top"><span class="badge badge--success">5</span><span>Клиент, которого нет в срезе, не удаляется.</span></div>
               </div>

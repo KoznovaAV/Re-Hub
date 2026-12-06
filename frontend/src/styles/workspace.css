@@ -11,9 +11,9 @@ body {font-size:1rem}
 .sidebar__label,.chart-overline {font-size:12px;line-height:1.35;letter-spacing:.08em;font-weight:600;text-transform:uppercase}
 .sidebar__label {padding:0 12px 12px;color:var(--muted)}
 .sidebar__nav {gap:4px}
-.nav-item {border-radius:8px;color:var(--muted);gap:10px;font-size:14px;font-weight:520;min-height:40px;padding:9px 10px}
+.nav-item {border-radius:8px;color:var(--muted);gap:10px;font-size:14px;font-weight:600;min-height:40px;padding:9px 10px}
 .nav-item:hover {background:var(--surface-3);color:var(--text)}
-.nav-item.is-active {background:var(--sidebar-active);color:var(--accent);box-shadow:none;font-weight:650}
+.nav-item.is-active {background:var(--sidebar-active);color:var(--accent);box-shadow:none}
 .nav-item__count {border:1px solid var(--border);background:var(--surface);color:var(--muted);font:500 12px/1.5 var(--font);padding:0 6px}
 .sidebar__footer {border:0;border-top:1px solid var(--border);background:none;border-radius:0;padding:16px 3px 0;display:flex;align-items:center;gap:9px}
 .workspace-symbol,.actor__avatar {display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:var(--accent-soft);color:var(--accent);font-weight:700}
@@ -80,6 +80,15 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
 .table-pager,.table-pager>div {display:flex;align-items:center;gap:12px}.table-pager {justify-content:space-between;padding:8px 14px;border-top:1px solid var(--border)}
 .field__label,.field__hint,.small,.empty__text {font-size:13px}
 .filters-actions,.filters-actions>.row,.row--between {flex-wrap:wrap}.search__icon {display:none}.search .input {padding-left:12px}
+.client-table-filters {
+  align-items: flex-end;
+  column-gap: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+.client-table-filters > .field {flex: 0 1 224px; min-width: 0}
+.client-table-filters__missing {min-height: 36px; color: var(--text-2)}
+.client-table-filters__missing input {flex: none}
 .clients-page>.card:last-child,.work-page>.card {overflow:hidden}
 .card.section.stack {padding:18px}.empty__icon {color:var(--accent);background:var(--accent-soft)}
 .card details summary {font-weight:550;cursor:pointer}
@@ -115,4 +124,67 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,su
   .mobile-menu {display:inline-flex;align-items:center;gap:7px;min-height:34px;background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:4px 10px;color:var(--text-2);font-size:14px}
   .sidebar__nav {display:none}.sidebar__nav.menu-open {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding-top:10px;overflow:visible}
   .sidebar__nav .nav-item {width:100%;white-space:normal}.nav-item__count {margin-left:auto}
+}
+
+/* Customer work and operator supervision */
+:root:not([data-theme="dark"]) {
+  --work-panel: #f0eef7;
+  --work-panel-border: #ded8ec;
+}
+:root:not([data-theme="dark"]) :is(.period-chart, .work-metrics) {
+  background: var(--work-panel);
+  border-color: var(--work-panel-border);
+  color: var(--text);
+}
+:root:not([data-theme="dark"]) .work-metrics .metric + .metric {border-color: var(--work-panel-border)}
+:root:not([data-theme="dark"]) .period-chart h2 {color: var(--text)}
+:root:not([data-theme="dark"]) .period-chart :is(.chart-overline, .chart-readout span, .chart-empty, .plot-axis, .period-bar) {color: var(--text-2)}
+:root:not([data-theme="dark"]) .period-chart .period-bars {
+  background-image: repeating-linear-gradient(to top,transparent 0 24px,#38295a26 24px 25px);
+}
+:root:not([data-theme="dark"]) .period-bar .bar-track i {background: #9b8cbf}
+:root:not([data-theme="dark"]) .period-bar[aria-pressed=true] .bar-track i {background: #634ba3}
+:root:not([data-theme="dark"]) .period-bar[aria-pressed=true] {color: var(--accent)}
+:root:not([data-theme="dark"]) .period-bar:focus-visible {outline-color:var(--accent)}
+
+.operator-tabs {margin-bottom: 16px}
+.operator-toolbar {margin-bottom: 14px}
+.operator-status-filter {max-width: 250px}
+.operator-activity-filter {align-items: flex-end}
+.operator-activity-filter .btn {min-height: 36px}
+.operator-actions {gap: 6px}
+.table-scroll {max-width: 100%; overflow-x: auto}
+.distribution-layout {display: grid; gap: 12px}
+.distribution-table th:first-child {width: 95px}
+.distribution-table th:last-child {width: 115px}
+.distribution-count {width: 85px; min-height: 32px; padding: 4px 8px; font-variant-numeric: tabular-nums}
+
+.client-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .8fr) minmax(0, 1.1fr);
+  gap: 14px;
+  align-items: start;
+}
+.client-contact-grid {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px}
+.client-contact-card {overflow-wrap: anywhere}
+.client-contact-grid p {margin-top: 3px}
+.client-overview .attention-item {flex-wrap: wrap}
+.client-cycle-controls {display:grid; justify-items:start; gap:var(--space-2); margin-top:var(--space-3); padding-top:var(--space-3); border-top:1px solid var(--border)}
+.client-cycle-controls p {margin:0}
+.letter-field {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:var(--space-2)}
+.letter-field :is(input,textarea) {grid-column:1 / -1; line-height:1.5}
+.letter-field textarea {resize:vertical}
+.letter-feedback {min-height:1.5em}
+.client-contact-card .card__header {flex-wrap:wrap}
+.work-page .queue-tabs .tabs {max-width:100%; flex-wrap:wrap}
+@media (max-width: 620px) {
+  .work-summary-table th, .work-summary-table td {padding-inline:6px; overflow-wrap:anywhere}
+  .work-summary-table th {white-space:normal}
+}
+@media (max-width: 1100px) and (min-width: 761px) {
+  .client-overview {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .client-overview > :last-child {grid-column: 1 / -1}
+}
+@media (max-width: 760px) {
+  .client-overview {grid-template-columns: minmax(0, 1fr)}
 }

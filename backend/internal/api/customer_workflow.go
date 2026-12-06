@@ -51,6 +51,37 @@ func (s *Server) reassignClient(w http.ResponseWriter, r *http.Request) {
 	c, err := s.store.Transfer(r.Context(), r.PathValue("external_id"), actorID(r), target.String())
 	s.assignmentResult(w, c, err)
 }
+
+func (s *Server) setWorkCycle(w http.ResponseWriter, r *http.Request) {
+	if !s.ready(w) {
+		return
+	}
+	var form struct {
+		Period string `json:"period"`
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&form); err != nil || form.Period == "" || (form.Action != "complete" && form.Action != "reopen") {
+		writeError(w, 400, "INVALID_WORK_CYCLE", "Укажите период и действие с обзвоном")
+		return
+	}
+	err := s.store.SetWorkCycle(r.Context(), r.PathValue("external_id"), form.Period, actorID(r), form.Action == "reopen", isAdmin(r))
+	switch {
+	case errors.Is(err, store.ErrForbidden):
+		writeError(w, 403, "FORBIDDEN", "Завершить обзвон может ответственный оператор. Возобновить его может ответственный или администратор.")
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, 404, "CLIENT_NOT_FOUND", "Клиент не найден")
+	case errors.Is(err, store.ErrInvalidEvent):
+		writeError(w, 422, "INVALID_PERIOD", "Выберите существующий отчётный период")
+	case errors.Is(err, store.ErrCycleDebt):
+		writeError(w, 409, "WORK_CYCLE_DEBT", "Для завершения нужен актуальный срез с нулём непереданных документов")
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, 409, "WORK_CYCLE_UNAVAILABLE", "Клиент недоступен для обзвона")
+	case err != nil:
+		writeError(w, 500, "DB_ERROR", "Не удалось изменить состояние обзвона")
+	default:
+		writeJSON(w, 200, map[string]bool{"ok": true})
+	}
+}
 func (s *Server) addToPool(w http.ResponseWriter, r *http.Request) {
 	if !isAdmin(r) {
 		writeError(w, 403, "FORBIDDEN", "Only administrators prepare the pool")

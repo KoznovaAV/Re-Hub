@@ -381,7 +381,7 @@ func (s *Store) Events(ctx context.Context, clientID string) ([]Event, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id::text, e.client_id::text, e.event_type, e.event_date,
 			COALESCE(e.result, ''), e.promised_at, COALESCE(e.comment, ''),
-			COALESCE(e.author_id::text, ''), COALESCE(NULLIF(u.display_name,''),u.username,''), e.created_at, e.callback_on, COALESCE(e.period_code, ''), COALESCE(e.promise_label, '')
+			COALESCE(e.author_id::text, ''), COALESCE(NULLIF(u.display_name,''),u.username,''), e.created_at, e.callback_on, COALESCE(e.period_code, ''), COALESCE(e.promise_label, ''), e.cycle_slice_date
 		FROM client_events e
 		LEFT JOIN users u ON u.id = e.author_id
 		WHERE e.client_id = $1::uuid
@@ -394,16 +394,18 @@ func (s *Store) Events(ctx context.Context, clientID string) ([]Event, error) {
 	events := make([]Event, 0)
 	for rows.Next() {
 		var (
-			event    Event
-			promised pgtype.Date
-			callback pgtype.Date
+			event      Event
+			promised   pgtype.Date
+			callback   pgtype.Date
+			cycleSlice pgtype.Date
 		)
 		if err := rows.Scan(&event.ID, &event.ClientID, &event.Type, &event.Date,
-			&event.Result, &promised, &event.Comment, &event.AuthorID, &event.AuthorName, &event.CreatedAt, &callback, &event.PeriodCode, &event.PromiseLabel); err != nil {
+			&event.Result, &promised, &event.Comment, &event.AuthorID, &event.AuthorName, &event.CreatedAt, &callback, &event.PeriodCode, &event.PromiseLabel, &cycleSlice); err != nil {
 			return nil, err
 		}
 		event.PromisedAt = datePtr(promised)
 		event.CallbackOn = datePtr(callback)
+		event.CycleSliceDate = datePtr(cycleSlice)
 		events = append(events, event)
 	}
 	return events, rows.Err()
@@ -450,6 +452,15 @@ func (s *Store) AddEvent(ctx context.Context, externalID, userID string, input E
 		}
 		if !exists {
 			return nil, ErrInvalidEvent
+		}
+		if input.Type == "call" {
+			closed, err := cycleIsClosed(ctx, tx, clientID, input.PeriodCode)
+			if err != nil {
+				return nil, err
+			}
+			if closed {
+				return nil, ErrConflict
+			}
 		}
 	}
 	date := input.Date
@@ -500,10 +511,13 @@ func (s *Store) AddEvent(ctx context.Context, externalID, userID string, input E
 	return &Event{ID: eventID}, nil
 }
 
-func (s *Store) Take(ctx context.Context, externalID, userID string) (*Client, error) {
-	period, err := s.LatestPeriod(ctx)
-	if err != nil {
-		return nil, err
+func (s *Store) Take(ctx context.Context, externalID, userID, period string) (*Client, error) {
+	if period == "" {
+		var err error
+		period, err = s.LatestPeriod(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	no := false
 	candidates, _, err := s.ListClients(ctx, ListFilters{ExternalID: externalID, PeriodCode: period, CallList: true, Assigned: "free", Excluded: &no, Inactive: &no, Limit: 1})
