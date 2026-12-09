@@ -76,6 +76,8 @@ export default defineComponent({
     const sanctions = computed(() => client.value?.sanctions ?? []);
 
     const interactions = computed(() => (client.value?.events ?? []).filter(e=>["call","email","comment"].includes(e.type) || (e.type === 'system' && cycleTitle(e.result))));
+    const hasImportant = computed(() => Boolean(client.value && (client.value.previousClaim ||
+      (!cycle.value.completed && metrics.value?.overdue) || metrics.value?.missing || metrics.value?.inherited)));
     const timeline = computed(() => {
       if (!metrics.value) return [];
       let previousTotal = null;
@@ -247,6 +249,7 @@ export default defineComponent({
       accountDetails,
       TODAY,
       EVENT_ICONS, interactions,
+      hasImportant,
     };
   },
   template: `
@@ -273,68 +276,76 @@ export default defineComponent({
         </div>
       </div>
 
-      <div class="client-overview section">
-        <UiCard title="Связаться с клиентом" class="client-contact-card">
-          <template v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" #actions>
-            <UiButton size="sm" @click="letterOpen = true">Сформировать письмо</UiButton>
-          </template>
-          <div v-if="client.contact.details" class="section">{{ client.contact.details }}</div>
-          <div class="client-contact-grid">
-            <div>
-              <strong>Контактное лицо</strong>
-              <p>{{ client.contact.name || 'Не указано' }}</p>
-              <p><a v-if="client.contact.phone && client.contact.phone !== '—'" :href="'tel:' + client.contact.phone">{{ client.contact.phone }}</a><span v-else>Телефон не указан</span></p>
-              <p><a v-if="client.contact.email && client.contact.email !== '—'" :href="'mailto:' + client.contact.email">{{ client.contact.email }}</a><span v-else>Почта не указана</span></p>
-            </div>
-            <div>
-              <strong>Последний звонок</strong>
-              <p>{{ lastCall.status }}</p>
-              <p>Звонков: {{ lastCall.count }}. Недозвонов: {{ lastCall.missed }}.</p>
-              <p v-if="lastCall.lastDate">Дата звонка: {{ formatDate(lastCall.lastDate) }}</p>
-              <p v-if="lastCall.callbackOn">Перезвонить: {{ formatDate(lastCall.callbackOn) }}</p>
-            </div>
-          </div>
-        </UiCard>
-        <UiCard title="Работа с клиентом">
-          <div class="kv">
-            <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
-            <div class="kv__key">Обзвон</div><div class="kv__value">
-              <UiBadge v-if="cycle.completed" tone="success">Завершён</UiBadge>
-              <span v-else>{{ client.stage }}</span>
-            </div>
-          </div>
-          <div v-if="cycle.completed || cycle.newDebt || canManageCycle" class="client-cycle-controls">
-            <p class="small muted">{{ periodLabel(store.reportPeriod) }}<template v-if="cycle.completed"> · {{ formatDate(cycle.event.date) }} · {{ cycle.event.author }}</template></p>
-            <p v-if="cycle.newDebt" class="small">В новом срезе снова есть непереданные документы.</p>
-            <p v-if="canManageCycle && !cycle.completed && !canCompleteCycle" class="small muted">Завершение доступно после среза с нулём непереданных документов.</p>
-            <UiButton v-if="canManageCycle && (cycle.completed || canCompleteCycle)" size="sm" variant="secondary" :loading="loading.cycle" @click="updateCycle">
-              {{ cycle.completed ? 'Возобновить обзвон' : 'Завершить обзвон за период' }}
-            </UiButton>
-          </div>
-        </UiCard>
-        <UiCard title="Претензии и санкции" :subtitle="claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей'">
-          <div v-if="claims.length" class="stack stack--sm section">
-            <div v-for="claim in claims" :key="claim.id" class="attention-item">
+      <UiCard class="client-overview section">
+        <div class="client-overview__grid">
+          <section class="client-overview__block client-contact-card">
+            <header class="client-overview__head">
+              <h3>Связаться с клиентом</h3>
+              <UiButton v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" size="sm" @click="letterOpen = true">Сформировать письмо</UiButton>
+            </header>
+            <div v-if="client.contact.details" class="client-overview__details">{{ client.contact.details }}</div>
+            <div class="client-contact-grid">
               <div>
-                <div class="table__primary">Претензия № {{ claim.number }}</div>
-                <div class="table__secondary">{{ formatDate(claim.date) }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
-                <p v-if="claim.reason" class="small">{{ claim.reason }}</p>
+                <strong>Контактное лицо</strong>
+                <p>{{ client.contact.name || 'Не указано' }}</p>
+                <p><a v-if="client.contact.phone && client.contact.phone !== '—'" :href="'tel:' + client.contact.phone">{{ client.contact.phone }}</a><span v-else>Телефон не указан</span></p>
+                <p><a v-if="client.contact.email && client.contact.email !== '—'" :href="'mailto:' + client.contact.email">{{ client.contact.email }}</a><span v-else>Почта не указана</span></p>
               </div>
-              <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
-            </div>
-          </div>
-          <div v-if="sanctions.length" class="stack stack--sm section">
-            <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
               <div>
-                <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
-                <div class="table__secondary">{{ formatDate(sanction.date) }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
-                <p v-if="sanction.comment || sanction.amount" class="small">{{ sanction.comment || sanction.amount }}</p>
+                <strong>Последний звонок</strong>
+                <p>{{ lastCall.status }}</p>
+                <p>Звонков: {{ lastCall.count }}. Недозвонов: {{ lastCall.missed }}.</p>
+                <p v-if="lastCall.lastDate">Дата звонка: {{ formatDate(lastCall.lastDate) }}</p>
+                <p v-if="lastCall.callbackOn">Перезвонить: {{ formatDate(lastCall.callbackOn) }}</p>
               </div>
-              <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
             </div>
-          </div>
-        </UiCard>
-      </div>
+          </section>
+          <section class="client-overview__block">
+            <header class="client-overview__head"><h3>Работа с клиентом</h3></header>
+            <div class="kv">
+              <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
+              <div class="kv__key">Обзвон</div><div class="kv__value">
+                <UiBadge v-if="cycle.completed" tone="success">Завершён</UiBadge>
+                <span v-else>{{ client.stage }}</span>
+              </div>
+            </div>
+            <div v-if="cycle.completed || cycle.newDebt || canManageCycle" class="client-cycle-controls">
+              <p class="small muted">{{ periodLabel(store.reportPeriod) }}<template v-if="cycle.completed"> · {{ formatDate(cycle.event.date) }} · {{ cycle.event.author }}</template></p>
+              <p v-if="cycle.newDebt" class="small">В новом срезе снова есть непереданные документы.</p>
+              <p v-if="canManageCycle && !cycle.completed && !canCompleteCycle" class="small muted">Завершение доступно после среза с нулём непереданных документов.</p>
+              <UiButton v-if="canManageCycle && (cycle.completed || canCompleteCycle)" size="sm" variant="secondary" :loading="loading.cycle" @click="updateCycle">
+                {{ cycle.completed ? 'Возобновить обзвон' : 'Завершить обзвон за период' }}
+              </UiButton>
+            </div>
+          </section>
+          <section class="client-overview__block">
+            <header class="client-overview__head">
+              <h3>Претензии и санкции</h3>
+              <span class="client-overview__subtitle">{{ claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей' }}</span>
+            </header>
+            <div v-if="claims.length" class="stack stack--sm section">
+              <div v-for="claim in claims" :key="claim.id" class="attention-item">
+                <div>
+                  <div class="table__primary">Претензия № {{ claim.number }}</div>
+                  <div class="table__secondary">{{ formatDate(claim.date) }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
+                  <p v-if="claim.reason" class="small">{{ claim.reason }}</p>
+                </div>
+                <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
+              </div>
+            </div>
+            <div v-if="sanctions.length" class="stack stack--sm section">
+              <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
+                <div>
+                  <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
+                  <div class="table__secondary">{{ formatDate(sanction.date) }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
+                  <p v-if="sanction.comment || sanction.amount" class="small">{{ sanction.comment || sanction.amount }}</p>
+                </div>
+                <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
+              </div>
+            </div>
+          </section>
+        </div>
+      </UiCard>
       <div v-if="metrics.missing" class="callout callout--warning section">
         <div class="callout__icon">!</div>
         <div>
@@ -359,7 +370,7 @@ export default defineComponent({
         </div>
       </div>
 
-      <div class="grid grid--sidebar">
+      <div :class="['grid', hasImportant ? 'grid--sidebar' : '']">
         <div class="stack stack--lg">
           <UiCard title="События" :subtitle="interactions.length + ' ' + eventWord(interactions.length)">
             <template #actions>
@@ -424,7 +435,7 @@ export default defineComponent({
 
         </div>
 
-        <div class="stack stack--lg">
+        <div v-if="hasImportant" class="stack stack--lg">
           <UiCard v-if="client.previousClaim || (!cycle.completed && metrics.overdue) || metrics.missing || metrics.inherited" title="Что важно знать" soft>
             <div class="stack stack--sm small">
               <div v-if="client.previousClaim" class="callout callout--warning">

@@ -33,6 +33,7 @@ export default defineComponent({
     const view = ref(store.signedIn && accountDetails(store.actor)?.role !== "admin" ? "work" : "dashboard");
     const selectedId = ref("");
     const actor = ref(store.signedIn ? store.actor : "admin");
+    const isAdmin = computed(() => accountDetails(actor.value)?.role === "admin");
     const lastList = ref("clients");
     const archiveGroup = ref("all");
     const workTab = ref("");
@@ -112,6 +113,7 @@ export default defineComponent({
       view,
       selectedId,
       actor,
+      isAdmin,
       lastList,
       archiveGroup,
       workTab,
@@ -150,7 +152,7 @@ export default defineComponent({
       </section>
       <UiToastStack :toasts="toasts" @dismiss="dismissToast" />
     </main>
-    <div v-else class="app">
+    <div v-else :class="['app', isAdmin ? '' : 'app--operator']">
 
       <AppSidebar
         :view="view"
