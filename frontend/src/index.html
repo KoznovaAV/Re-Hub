@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-theme="dark">
+<html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/styles/tokens.css">
   <link rel="stylesheet" href="/styles/base.css">
   <link rel="stylesheet" href="/styles/components.css">
+  <link rel="stylesheet" href="/styles/workspace.css">
   <script type="importmap">
     {
       "imports": {
@@ -16,7 +17,7 @@
   </script>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="boot"><b>Re:Hub</b><p id="boot-status" role="status">Открываем рабочее пространство…</p><button id="boot-retry" class="btn btn--secondary" hidden>Повторить</button></div></div>
   <script type="module" src="/main.js"></script>
 </body>
 </html>

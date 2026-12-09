@@ -8,13 +8,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func (s *Store) SaveSnapshot(ctx context.Context, fileName string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError) (*ImportResult, error) {
+func (s *Store) SaveSnapshot(ctx context.Context, fileName, sourceProfile string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError) (*ImportResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
+	// Serialize validation and writes across imports so inherited totals cannot race.
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(72634801)"); err != nil {
+		return nil, err
+	}
+	if snapshotDate.IsZero() {
+		snapshotDate = time.Now()
+	}
+	rows, domainErrors, err := validateSnapshot(ctx, tx, scope, snapshotDate, rows)
+	if err != nil {
+		return nil, err
+	}
+	parserErrors = append(parserErrors, domainErrors...)
 	importID, err := createImportJob(ctx, tx, "snapshot", fileName, scope, userID)
 	if err != nil {
 		return nil, err
@@ -29,22 +41,24 @@ func (s *Store) SaveSnapshot(ctx context.Context, fileName string, scope []strin
 		return nil, err
 	}
 
-	seen := make(map[string]bool)
+	counts := make(map[string]int)
 	sliceIDs := make(map[string]string)
 	rowsOK := 0
 	importErrors := append([]ParsedError{}, parserErrors...)
 
+	for _, row := range rows {
+		counts[row.ExternalID+"\x00"+row.PeriodCode]++
+	}
 	for _, row := range rows {
 		key := row.ExternalID + "\x00" + row.PeriodCode
 		if row.ExternalID == "" || row.PeriodCode == "" {
 			importErrors = append(importErrors, rowError(row, "MISSING_KEY", "external_id and period_code are required"))
 			continue
 		}
-		if seen[key] {
-			importErrors = append(importErrors, rowError(row, "DUPLICATE_KEY", fmt.Sprintf("duplicate external_id + period_code: %s", key)))
+		if counts[key] > 1 {
+			importErrors = append(importErrors, rowError(row, "DUPLICATE_KEY", fmt.Sprintf("duplicate external_id + period_code: %s/%s", row.ExternalID, row.PeriodCode)))
 			continue
 		}
-		seen[key] = true
 
 		clientID, ok := clientIDs[row.ExternalID]
 		if !ok {
@@ -65,27 +79,28 @@ func (s *Store) SaveSnapshot(ctx context.Context, fileName string, scope []strin
 			}
 			if err := tx.QueryRow(ctx, `
 				INSERT INTO slices (period_id, slice_date, uploaded_by, file_name, source_profile)
-				VALUES ($1::uuid, $2::date, NULLIF($3, '')::uuid, $4, 'customer_october_tabs_v1')
+				VALUES ($1::uuid, $2::date, NULLIF($3, '')::uuid, $4, $5)
 				ON CONFLICT (period_id, slice_date) DO UPDATE
 				SET uploaded_by = COALESCE(EXCLUDED.uploaded_by, slices.uploaded_by),
 					file_name = COALESCE(EXCLUDED.file_name, slices.file_name),
 					source_profile = COALESCE(EXCLUDED.source_profile, slices.source_profile)
-				RETURNING id::text`, periodID, date, userID, fileName).Scan(&sliceID); err != nil {
+				RETURNING id::text`, periodID, date, userID, fileName, sourceProfile).Scan(&sliceID); err != nil {
 				return nil, fmt.Errorf("create slice %s: %w", row.PeriodCode, err)
 			}
 			sliceIDs[row.PeriodCode] = sliceID
 		}
 
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO slice_records (slice_id, client_id, total_docs, not_sent_docs, source_sheet, source_row, raw_external_id)
-			VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), NULLIF($6, 0), $7)
+			INSERT INTO slice_records (slice_id, client_id, total_docs, not_sent_docs, source_sheet, source_row, raw_external_id, total_source_record_id)
+			VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), NULLIF($6, 0), $7, NULLIF($8, '')::uuid)
 			ON CONFLICT (slice_id, client_id) DO UPDATE
 			SET total_docs = EXCLUDED.total_docs,
 				not_sent_docs = EXCLUDED.not_sent_docs,
 				source_sheet = EXCLUDED.source_sheet,
 				source_row = EXCLUDED.source_row,
-				raw_external_id = EXCLUDED.raw_external_id`,
-			sliceID, clientID, row.TotalDocs, row.NotSent, row.Sheet, row.Row, row.ExternalID); err != nil {
+				raw_external_id = EXCLUDED.raw_external_id,
+ total_source_record_id = EXCLUDED.total_source_record_id`,
+			sliceID, clientID, row.TotalDocs, row.NotSent, row.Sheet, row.Row, row.ExternalID, row.TotalSourceID); err != nil {
 			return nil, fmt.Errorf("upsert slice record %s/%s: %w", row.ExternalID, row.PeriodCode, err)
 		}
 		rowsOK++
@@ -128,26 +143,10 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		sourceKeyMode = "anonymous"
 	}
 
-	seen := make(map[string]bool)
+	rows, domainErrors := ValidateClientRows(rows)
 	created, updated, rowsOK := 0, 0, 0
-	importErrors := append([]ParsedError{}, parserErrors...)
-
+	importErrors := append(append([]ParsedError{}, parserErrors...), domainErrors...)
 	for _, row := range rows {
-		if row.ExternalID == "" {
-			importErrors = append(importErrors, ParsedError{Scope: "row", Code: "MISSING_KEY", Message: "external_id is required"})
-			continue
-		}
-		if seen[row.ExternalID] {
-			importErrors = append(importErrors, ParsedError{Scope: "row", Code: "DUPLICATE_KEY", Message: "duplicate external_id: " + row.ExternalID})
-			continue
-		}
-		seen[row.ExternalID] = true
-
-		active := true
-		if row.Active != nil {
-			active = *row.Active
-		}
-		inactive := !active
 		name := row.Name
 		if name == "" {
 			name = "Клиент " + row.ExternalID
@@ -156,15 +155,16 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		var clientID string
 		var inserted bool
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO clients (external_id, name, excluded, inactive, stage, source_key_mode, updated_at)
-			VALUES ($1, $2, $3, $4, 'Не в работе', $5, NOW())
+			INSERT INTO clients (external_id, name, excluded, inactive, stage, source_key_mode, contact_details, updated_at)
+			VALUES ($1, $2, COALESCE($3::boolean,false), NOT COALESCE($4::boolean,true), 'Не в работе', $5, $6, NOW())
 			ON CONFLICT (external_id) DO UPDATE
-			SET name = EXCLUDED.name,
-				excluded = EXCLUDED.excluded,
-				inactive = EXCLUDED.inactive,
+			SET name = CASE WHEN $7 THEN EXCLUDED.name ELSE clients.name END,
+				contact_details = COALESCE(EXCLUDED.contact_details, clients.contact_details),
+				excluded = COALESCE($3::boolean,clients.excluded),
+				inactive = NOT COALESCE($4::boolean,NOT clients.inactive),
 				updated_at = NOW()
 			RETURNING id::text, (xmax = 0) AS inserted`,
-			row.ExternalID, name, row.Excluded, inactive, sourceKeyMode).Scan(&clientID, &inserted); err != nil {
+			row.ExternalID, name, row.Excluded, row.Active, sourceKeyMode, row.ContactDetails, row.Name != "").Scan(&clientID, &inserted); err != nil {
 			return nil, fmt.Errorf("upsert client %s: %w", row.ExternalID, err)
 		}
 		if inserted {
@@ -172,12 +172,14 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		} else {
 			updated++
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM client_tags WHERE client_id = $1::uuid", clientID); err != nil {
-			return nil, err
-		}
-		for _, tag := range row.Tags {
-			if _, err := tx.Exec(ctx, "INSERT INTO client_tags (client_id, tag) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING", clientID, tag); err != nil {
+		if row.Tags != nil {
+			if _, err := tx.Exec(ctx, "DELETE FROM client_tags WHERE client_id = $1::uuid", clientID); err != nil {
 				return nil, err
+			}
+			for _, tag := range row.Tags {
+				if _, err := tx.Exec(ctx, "INSERT INTO client_tags (client_id, tag) VALUES ($1::uuid, $2) ON CONFLICT DO NOTHING", clientID, tag); err != nil {
+					return nil, err
+				}
 			}
 		}
 		rowsOK++
@@ -260,19 +262,55 @@ func insertErrors(ctx context.Context, tx pgx.Tx, importID string, errorsList []
 			rowNumber = *item.Row
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO import_errors (import_id, scope, row_number, column_name, code, message, raw_value, external_id, period_code)
-			VALUES ($1::uuid, $2, $3, NULLIF($4, ''), $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''))`,
-			importID, item.Scope, rowNumber, item.Column, item.Code, item.Message, item.RawValue, item.ExternalID, item.PeriodCode); err != nil {
+			INSERT INTO import_errors (import_id, scope, row_number, column_name, code, message, raw_value, external_id, period_code, source_sheet)
+			VALUES ($1::uuid, $2, $3, NULLIF($4, ''), $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''))`,
+			importID, item.Scope, rowNumber, item.Column, item.Code, item.Message, item.RawValue, item.ExternalID, item.PeriodCode, item.Sheet); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// ImportExists reports whether an import_jobs row is present.
+func (s *Store) ImportExists(ctx context.Context, importID string) (bool, error) {
+	var ok bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM import_jobs WHERE id = $1::uuid)`, importID).Scan(&ok)
+	return ok, err
+}
+
+// ListImportErrors returns persisted parser/domain errors for CSV download.
+func (s *Store) ListImportErrors(ctx context.Context, importID string) ([]ParsedError, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT scope, row_number, COALESCE(column_name, ''), code, message,
+		       COALESCE(raw_value, ''), COALESCE(external_id, ''), COALESCE(period_code, ''), COALESCE(source_sheet, '')
+		FROM import_errors
+		WHERE import_id = $1::uuid
+		ORDER BY row_number NULLS FIRST, code, id`, importID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := make([]ParsedError, 0)
+	for rows.Next() {
+		var item ParsedError
+		var rowNumber *int
+		if err := rows.Scan(
+			&item.Scope, &rowNumber, &item.Column, &item.Code, &item.Message,
+			&item.RawValue, &item.ExternalID, &item.PeriodCode, &item.Sheet,
+		); err != nil {
+			return nil, err
+		}
+		item.Row = rowNumber
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
 func rowError(row ParsedRow, code, message string) ParsedError {
 	rowNumber := row.Row
 	return ParsedError{
-		Scope: "row", Row: &rowNumber, Code: code, Message: message,
+		Scope: "row", Row: &rowNumber, Sheet: row.Sheet, Code: code, Message: message,
 		ExternalID: row.ExternalID, PeriodCode: row.PeriodCode,
 	}
 }

@@ -1,8 +1,14 @@
-import { computed, defineComponent, reactive, ref } from "vue";
+import { badgeToneFor } from '../composables/debt-status.mjs';
+import DistributeClients from './DistributeClients.js';
+import { reloadWorkspace } from '../composables/live-api.js';
+import TablePager, { useTablePage } from '../components/TablePager.js';
+import {clientTypeOptions,clientTypeText} from "../composables/client-types.mjs";
+import { visibleSelection, csvCell } from "../composables/call-list.mjs";
+import { computed, defineComponent, reactive, ref, watch } from "vue";
 import { useClientFilters } from "../composables/useClientFilters.js";
 import { addToPool, takeClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
-import { archiveGroups, formatDate, meterClass } from "../mock/data.js";
+import { archiveGroups, formatDate, meterClass, periods,store,periodLabel, accountDetails } from "../mock/data.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
@@ -12,7 +18,7 @@ import UiSelect from "../components/UiSelect.js";
 
 export default defineComponent({
   name: "ClientsView",
-  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
+  components: { DistributeClients, TablePager, UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect },
   props: {
     clients: { type: Array, required: true },
     actor: { type: String, required: true },
@@ -34,28 +40,38 @@ export default defineComponent({
     }
     const selected = ref([]);
     const loading = reactive({});
-    const isAdmin = computed(() => props.actor === "admin");
+    watch(filters.filtered, rows => { selected.value = visibleSelection(selected.value, rows); });
+    const sliceDate=computed(()=>store.periodDates[filters.period.value]??props.clients.flatMap(c=>c.history).filter(h=>h.period===filters.period.value).map(h=>h.date).filter(Boolean).sort().at(-1)??null);
+    const periodOptions = computed(() => periods.map(p => ({value:p.code,label:p.label})));
+    const callOptions = [{value:"all",label:"Все звонки"},{value:"none",label:"Не звонили в периоде"},{value:"called",label:"Звонили в периоде"}];
+    function exportList() {
+      const rows = [["Код КЦР","Клиент","Период","Не передано","Звонков"],...filters.filtered.value.map(({client,metrics,calls}) => [client.externalId,client.name,filters.period.value,metrics.missing ? "Нет среза" : metrics.unsent,calls.count])];
+      const url = URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(csvCell).join(";")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
+      const a=document.createElement("a");a.href=url;a.download="call-list.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
 
     const stageOptions = computed(() => [
       { value: "all", label: "Все этапы" },
-      ...filters.stages.value.filter((item) => item !== "all").map((item) => ({ value: item, label: item })),
+      ...filters.stages.value.filter((item) => item !== "all").map((item) => ({ value: item, label: ({vip:"VIP",integrator:"Интегратор",tech_partner:"Техпартнёр",mpp:"МПП",newcomer:"Новичок",Ключевой:"VIP / Ключевой"})[item]??item })),
     ]);
-    const tagOptions = computed(() => [
-      { value: "all", label: "Все типы" },
-      ...filters.tags.value.filter((item) => item !== "all").map((item) => ({ value: item, label: item })),
-    ]);
+    const tagOptions=[{value:"all",label:"Все типы"},...clientTypeOptions];
     const shareOptions = [
+ {value:"5",label:"от 5%"},
+ {value:"25",label:"от 25%"},
       { value: "0", label: "Любая доля" },
       { value: "10", label: "от 10%" },
       { value: "20", label: "от 20%" },
       { value: "30", label: "от 30%" },
       { value: "50", label: "от 50%" },
     ];
-    const ownerOptions = [
+    const operatorEntries = computed(() => Object.values(store.operatorDirectory));
+    const ownerOptions = computed(() => [
       { value: "all", label: "Все ответственные" },
       { value: "free", label: "Свободные" },
       { value: "mine", label: "Занятые" },
-    ];
+      ...operatorEntries.value.map(operator => ({ value: operator.id, label: operator.name })),
+    ]);
 
     const allSelected = computed(() => filters.filtered.value.length > 0 && selected.value.length === filters.filtered.value.length);
     function toggleAll() {
@@ -67,7 +83,7 @@ export default defineComponent({
 
     async function take(row) {
       if (isAdmin.value) {
-        pushToast("Действие недоступно", "Администратор не берёт клиентов в работу. Откройте карточку и назначьте оператора.", "warning");
+        pushToast("Действие недоступно", "Администратор не берёт клиентов в работу. Операторы распределяют клиентов самостоятельно.", "warning");
         return;
       }
       loading[row.client.id] = true;
@@ -77,24 +93,43 @@ export default defineComponent({
       else pushToast("Клиент недоступен", result.message, "error");
     }
 
+    const pooling = ref(false);
     async function pool() {
-      const result = await addToPool(selected.value);
+      if(pooling.value) return;
+      pooling.value=true;
+      const result = await addToPool(selected.value,props.actor);
+      pooling.value=false;
       if (result.ok) {
         pushToast("Добавлено в пул", `${result.changed} клиентов доступны для обзвона.`);
         selected.value = [];
+      }else pushToast("Не удалось добавить в пул",result.message,"error");
+    }
+
+    const distribution = ref(null);
+    const canDistribute = computed(() => store.session && isAdmin.value);
+    function openDistribution() {
+      const byId = new Map(filters.filtered.value.map(({ client }) => [client.id, client.externalId]));
+      const ids = selected.value.map(id => byId.get(id)).filter(Boolean);
+      distribution.value = { ids, period: filters.period.value };
+    }
+
+    async function onDistributed(count) {
+      distribution.value = null;
+      selected.value = [];
+      pushToast("Клиенты распределены", `Назначено клиентов: ${count}.`);
+      try {
+        await reloadWorkspace();
+      } catch (error) {
+        pushToast("Не удалось обновить список", error.message, "error");
       }
     }
 
-    function badgeTone(row) {
-      if (row.metrics.missing) return "warning";
-      if (row.metrics.dynamics === "Уменьшается") return "success";
-      if (row.metrics.dynamics === "Растёт") return "danger";
-      if (row.metrics.dynamics === "Повторный") return "info";
-      return "neutral";
-    }
+
 
     return {
       ...filters,
+      ...useTablePage(filters.filtered, filters.filtered),
+      periodOptions, callOptions, exportList,sliceDate,periodLabel,clientTypeText,
       archiveGroup,
       archiveOptions,
       resetFilters,
@@ -109,18 +144,18 @@ export default defineComponent({
       toggleAll,
       toggle,
       take,
-      pool,
-      badgeTone,
+      pool, pooling, distribution, canDistribute, operatorEntries, openDistribution, onDistributed,
+      badgeToneFor,
       formatDate,
       meterClass,
     };
   },
   template: `
-    <div class="page">
+    <div class="page clients-page">
       <div class="page__header">
         <div class="page__header-copy">
           <h1>Клиенты</h1>
-          <p class="page__subtitle">Поиск по ИНН или коду КЦР, фильтры по доле, этапу и типу. Список собирается без Excel.</p>
+          <p class="page__subtitle">Отбор клиентов и подготовка списка для операторов.</p>
         </div>
         <div class="row">
           <UiButton variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
@@ -128,33 +163,44 @@ export default defineComponent({
         </div>
       </div>
 
+      <p class="slice-line" aria-live="polite"><strong>Период: {{ periodLabel(period) }}. Срез: {{ sliceDate ? formatDate(sliceDate) : 'нет загруженных данных' }}.</strong></p>
       <UiCard class="section">
         <div class="grid grid--4">
+          <UiSelect v-model="period" :options="periodOptions" label="Период документов" />
+          <label class="field"><span class="field__label">Не передано документов от</span><input v-model="minUnsent" class="input" type="number" min="0" step="1" /></label>
+          <label class="field"><span class="field__label">Не передано документов до</span><input v-model="maxUnsent" class="input" type="number" min="0" step="1" placeholder="Без ограничения" /></label>
+          <UiSelect v-model="callFilter" :options="callOptions" label="История обзвона" />
           <div class="search">
-            <span class="search__icon">⌕</span>
+
             <UiInput v-model="search" label="Поиск" placeholder="Название, ИНН или код КЦР" />
           </div>
           <UiSelect v-model="minShare" :options="shareOptions" label="Доля долга" />
-          <UiSelect v-model="stage" :options="stageOptions" label="Этап" />
-          <UiSelect v-model="tag" :options="tagOptions" label="Тип" />
+          <UiSelect v-model="stage" :options="stageOptions" label="Этап обзвона" />
+          <UiSelect v-model="tag" :options="tagOptions" label="Тип клиента" />
         </div>
+        <p v-if="rangeError" class="field__error import-note" role="alert">{{ rangeError }}</p>
         <div class="row row--wrap row--between filters-actions">
-          <div class="row row--wrap">
-            <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />
-            <UiSelect v-model="owner" :options="ownerOptions" />
-            <label class="row small muted">
-              <input v-model="includeMissing" type="checkbox" />
-              Показывать клиентов без наблюдения
-            </label>
-          </div>
+          <UiSelect v-model="archiveGroup" :options="archiveOptions" label="Статус документов" />
           <div class="row">
+            <label><input v-model="callListOnly" type="checkbox" /> Только кандидаты на обзвон</label>
+            <UiButton size="sm" variant="secondary" :disabled="!filtered.length" @click="exportList">Выгрузить список CSV</UiButton>
             <span class="small muted">Найдено: {{ filtered.length }}</span>
-            <UiButton size="sm" variant="secondary" :disabled="!selected.length" @click="pool">Добавить в пул ({{ selected.length }})</UiButton>
+            <UiButton size="sm" variant="secondary" :loading="pooling" :disabled="!selected.length" @click="pool">Добавить в пул ({{ selected.length }})</UiButton>
+            <UiButton v-if="canDistribute" size="sm" variant="secondary" :disabled="!selected.length || pooling" @click="openDistribution">Распределить</UiButton>
           </div>
         </div>
       </UiCard>
 
+      <DistributeClients :open="Boolean(distribution)" :entries="operatorEntries" :ids="distribution?.ids ?? []" :period="distribution?.period ?? ''" @close="distribution=null" @distributed="onDistributed" />
+
       <div class="card">
+        <div class="row row--wrap client-table-filters">
+          <UiSelect v-model="owner" :options="ownerOptions" label="Ответственный" />
+          <label class="row small client-table-filters__missing">
+            <input v-model="includeMissing" type="checkbox" />
+            Показывать клиентов без наблюдения
+          </label>
+        </div>
         <div class="table-wrap">
           <table class="table table--wide table--compact table--clients">
             <thead>
@@ -180,34 +226,27 @@ export default defineComponent({
                 <th>
                   <button type="button" class="table__sort" @click="sortBy('delta')">Изменение <span v-if="sortKey === 'delta'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button>
                 </th>
-                <th>
-                  <button type="button" class="table__sort" @click="sortBy('stage')">Статус <span v-if="sortKey === 'stage'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button>
-                </th>
-                <th>
-                  <button type="button" class="table__sort" @click="sortBy('owner')">Оператор <span v-if="sortKey === 'owner'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button>
-                </th>
-                <th>
-                  <button type="button" class="table__sort" @click="sortBy('promise')">Обещанный срок <span v-if="sortKey === 'promise'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></button>
-                </th>
+                <th>Тип клиента</th>
+                <th>Звонки в выбранном периоде</th>
                 <th></th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in filtered" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
+              <tr v-for="row in visible" :key="row.client.id" class="is-clickable" @click="$emit('open-client', row.client.id)">
                 <td @click.stop><input type="checkbox" :checked="selected.includes(row.client.id)" :aria-label="'Выбрать ' + row.client.name" @change="toggle(row.client.id)" /></td>
                 <td class="mono">{{ row.client.externalId }}</td>
                 <td>
                   <div class="table__primary">{{ row.client.name }}</div>
                   <div class="table__secondary">ИНН {{ row.client.inn }}</div>
                 </td>
-                <td class="table__num">{{ row.metrics.total ?? '—' }}</td>
+                <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.total ?? '—') }}</td>
                 <td class="table__num">
-                  <div class="table__primary">{{ row.metrics.transferred ?? '—' }}</div>
-                  <div class="table__secondary">не передано {{ row.metrics.unsent }}</div>
+                  <div class="table__primary">{{ row.metrics.missing ? '—' : (row.metrics.transferred ?? '—') }}</div>
+                  <div v-if="!row.metrics.missing" class="table__secondary">не передано {{ row.metrics.unsent }}</div>
                 </td>
                 <td class="table__num">
-                  <div class="table__primary">{{ row.metrics.transferredPercent == null ? '—' : row.metrics.transferredPercent + '%' }}</div>
-                  <div class="meter">
+                  <div class="table__primary">{{ row.metrics.missing || row.metrics.transferredPercent == null ? '—' : row.metrics.transferredPercent + '%' }}</div>
+                  <div v-if="!row.metrics.missing && row.metrics.transferredPercent != null" class="meter">
                     <div class="meter__fill" :class="meterClass(row.metrics.transferredPercent)"></div>
                   </div>
                 </td>
@@ -216,14 +255,10 @@ export default defineComponent({
                     {{ row.metrics.delta > 0 ? '+' : '' }}{{ row.metrics.delta }}
                   </div>
                   <div v-else class="muted">—</div>
-                  <UiBadge :tone="badgeTone(row)">{{ row.metrics.dynamics }}</UiBadge>
+                  <UiBadge :tone="badgeToneFor(row.metrics.dynamics)">{{ row.metrics.dynamics }}</UiBadge>
                 </td>
-                <td><UiBadge :tone="row.client.stage === 'В работе' ? 'accent' : row.client.stage === 'Закрыт' ? 'neutral' : 'warning'">{{ row.client.stage }}</UiBadge></td>
-                <td>
-                  <div class="table__primary">{{ row.metrics.ownerName }}</div>
-                  <div v-if="row.metrics.overdue" class="table__secondary change--bad">обещание просрочено</div>
-                </td>
-                <td class="table__num">{{ row.client.promise ? formatDate(row.client.promise) : '—' }}</td>
+                <td>{{ clientTypeText(row.client) }}</td>
+                <td>{{ row.calls.status }}; звонков: {{ row.calls.count }}; недозвонов: {{ row.calls.missed }}</td>
                 <td class="text-right">
                   <UiButton v-if="isAdmin" size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton>
                   <UiButton
@@ -237,15 +272,16 @@ export default defineComponent({
                 </td>
               </tr>
               <tr v-if="!filtered.length">
-                <td colspan="11">
+                <td colspan="10">
                   <UiEmpty icon="⌕" title="Клиенты не найдены" text="Измените запрос или сбросьте фильтры.">
-                    <UiButton size="sm" variant="secondary" @click="reset">Сбросить фильтры</UiButton>
+                    <UiButton size="sm" variant="secondary" @click="resetFilters">Сбросить фильтры</UiButton>
                   </UiEmpty>
                 </td>
               </tr>
             </tbody>
           </table>
         </div>
+        <TablePager v-model:page="page" :pages="pages" :total="filtered.length" :size="size"/>
       </div>
     </div>
   `,

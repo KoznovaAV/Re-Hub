@@ -1,11 +1,24 @@
+import {clientTypeCodes} from "./client-types.mjs";
+import { callSummary, eligibleForCall } from "./call-list.mjs";
 import { computed, ref } from "vue";
-import { archiveCount, clientMetrics } from "../mock/data.js";
+import { archiveCount, clientMetrics, store } from "../mock/data.js";
 
 export function useClientFilters(clients, archiveGroup) {
   const search = ref("");
   const stage = ref("all");
   const tag = ref("all");
   const minShare = ref("0");
+  const minUnsent = ref(0);
+  const maxUnsent = ref("");
+  const rangeError = computed(() => {
+    const min = Number(minUnsent.value || 0);
+    const max = maxUnsent.value === "" ? null : Number(maxUnsent.value);
+    if (!Number.isInteger(min) || min < 0 || (max !== null && (!Number.isInteger(max) || max < 0))) return "Укажите целое неотрицательное число документов.";
+    return max !== null && max < min ? "Верхняя граница должна быть не меньше нижней." : "";
+  });
+  const callFilter = ref("all");
+  const callListOnly = ref(false);
+  const period = computed({ get: () => store.reportPeriod, set: value => { store.reportPeriod = value; } });
   const owner = ref("all");
   const includeMissing = ref(true);
   const sortKey = ref("name");
@@ -14,22 +27,31 @@ export function useClientFilters(clients, archiveGroup) {
   const stages = computed(() => ["all", ...new Set(clients.value.map((item) => item.stage))]);
   const tags = computed(() => ["all", ...new Set(clients.value.flatMap((item) => item.tags))]);
 
+  const measured = computed(() => clients.value.map(client => ({
+    client, metrics:clientMetrics(client,period.value), calls:callSummary(client,period.value),
+  })));
   const filtered = computed(() => {
+    if (rangeError.value) return [];
     const query = search.value.trim().toLowerCase();
-    return clients.value
-      .map((client) => ({ client, metrics: clientMetrics(client) }))
-      .filter(({ client, metrics }) => {
+    return measured.value
+      .filter(({ client, metrics, calls }) => {
+        if (callListOnly.value && (client.owner || !eligibleForCall(client, period.value,store.periodDates?.[period.value]))) return false;
+        if (Number(minUnsent.value) > 0 && (metrics.missing || metrics.unsent < Number(minUnsent.value))) return false;
+        if (maxUnsent.value !== "" && (metrics.missing || metrics.unsent > Number(maxUnsent.value))) return false;
+        if (callFilter.value === "none" && (calls.count || calls.unknownPeriod)) return false;
+        if (callFilter.value === "called" && !calls.count) return false;
         if (query) {
           const haystack = `${client.name} ${client.inn} ${client.externalId}`.toLowerCase();
           if (!haystack.includes(query)) return false;
         }
         if (archiveGroup.value !== "all" && !archiveCount(metrics, archiveGroup.value)) return false;
         if (stage.value !== "all" && client.stage !== stage.value) return false;
-        if (tag.value !== "all" && !client.tags.includes(tag.value)) return false;
-        if (minShare.value !== "0" && (metrics.share ?? 0) < Number(minShare.value)) return false;
+        if (tag.value !== "all" && !clientTypeCodes(client).includes(tag.value)) return false;
+        if (minShare.value !== "0" && (metrics.missing || (metrics.total > 0 ? metrics.unsent / metrics.total * 100 : 0) < Number(minShare.value))) return false;
         if (!includeMissing.value && metrics.missing) return false;
         if (owner.value === "free" && !metrics.free) return false;
         if (owner.value === "mine" && !client.owner) return false;
+        if (!["all", "free", "mine"].includes(owner.value) && client.owner !== owner.value) return false;
         return true;
       })
       .sort((a, b) => {
@@ -61,11 +83,15 @@ export function useClientFilters(clients, archiveGroup) {
     stage.value = "all";
     tag.value = "all";
     minShare.value = "0";
+    minUnsent.value = 0;
+    maxUnsent.value = "";
+    callFilter.value = "all";
+    callListOnly.value = false;
     owner.value = "all";
     includeMissing.value = true;
     sortKey.value = "name";
     sortDir.value = "asc";
   }
 
-  return { search, stage, tag, minShare, owner, includeMissing, sortKey, sortDir, stages, tags, filtered, sortBy, reset };
+  return { period, minUnsent, maxUnsent, rangeError, callFilter, callListOnly, search, stage, tag, minShare, owner, includeMissing, sortKey, sortDir, stages, tags, filtered, sortBy, reset };
 }
