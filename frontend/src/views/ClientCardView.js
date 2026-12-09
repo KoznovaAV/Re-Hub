@@ -1,13 +1,18 @@
+import { badgeToneFor } from '../composables/debt-status.mjs';
+import { cycleTitle, workCycle } from '../composables/work-cycle.mjs';
+import { fetchOperators } from '../composables/live-api.js';
+import {callSummary} from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
 import {
-  LATEST_PERIOD,
+  store,
   TODAY,
   clientMetrics,
   formatDate,
   periodLabel,
   users,
+  accountDetails,
 } from "../mock/data.js";
-import { addEvent, reassignClient, takeClient, takeOverClient } from "../mock/api.js";
+import { addEvent, takeClient, takeOverClient, reassignClient, releaseClient, addClientAction, changeWorkCycle } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
@@ -16,12 +21,13 @@ import UiEmpty from "../components/UiEmpty.js";
 import UiInput from "../components/UiInput.js";
 import UiSelect from "../components/UiSelect.js";
 import UiModal from "../components/UiModal.js";
+import LetterDialog from './LetterDialog.js';
 
 const EVENT_ICONS = { call: "☎", email: "✉", comment: "✎", system: "⚙", slice: "▤", claim: "!" };
 
 export default defineComponent({
   name: "ClientCardView",
-  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect, UiModal },
+  components: { UiCard, UiBadge, UiButton, UiEmpty, UiInput, UiSelect, UiModal, LetterDialog },
   props: {
     clientId: { type: String, required: true },
     clients: { type: Array, required: true },
@@ -30,37 +36,60 @@ export default defineComponent({
   emits: ["back", "open-client"],
   setup(props) {
     const client = computed(() => props.clients.find((item) => item.id === props.clientId) ?? null);
-    const metrics = computed(() => (client.value ? clientMetrics(client.value) : null));
-    const isAdmin = computed(() => props.actor === "admin");
-    const canAct = computed(() => Boolean(client.value && (isAdmin.value || client.value.owner === props.actor)));
+    const metrics = computed(() => (client.value ? clientMetrics(client.value,store.reportPeriod) : null));
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
+    const canAct = computed(() => Boolean(client.value && (!isAdmin.value && client.value.owner === props.actor)));
+    const cycle = computed(() => client.value ? workCycle(client.value, store.reportPeriod) : {});
+    const canManageCycle = computed(() => Boolean(client.value && (canAct.value || (isAdmin.value && cycle.value.completed)) &&
+      client.value.active !== false && !client.value.inactive && !client.value.excluded && client.value.stage !== 'Закрыт'));
+    const canCompleteCycle = computed(() => canAct.value && !metrics.value?.missing && metrics.value?.unsent === 0);
     const loading = reactive({});
     const callOpen = ref(false);
-    const reassignOpen = ref(false);
-    const aiOpen = ref(false);
-    const reassignTarget = ref("operator-a");
-    const operatorOptions = [
-      { value: "operator-a", label: "Оператор А" },
-      { value: "operator-b", label: "Оператор Б" },
-    ];
-    const form = reactive({ type: "call", result: "Дозвон", promise: "", stage: "", comment: "" });
+    const letterOpen = ref(false);
+    const operatorName = computed(() => accountDetails(props.actor)?.name || '');
+    const transferOpen = ref(false), actionOpen = ref(false), target = ref('');
+    const transferBusy = ref(false);
+    const operatorOptions = computed(() => Object.entries(store.session ? store.operatorDirectory : users)
+      .filter(([id,user]) => id !== props.actor && user.role === 'operator' && user.status !== 'disabled')
+      .map(([value,user]) => ({value,label:user.name})));
+    async function openTransfer() {
+      if (transferBusy.value) return;
+      transferBusy.value = true;
+      try {
+        if (store.session) store.operatorDirectory = await fetchOperators();
+        target.value = operatorOptions.value[0]?.value || '';
+        transferOpen.value = true;
+      } catch (error) {
+        pushToast('Не удалось загрузить операторов', error.message, 'error');
+      } finally {
+        transferBusy.value = false;
+      }
+    }
+    const actionForm=reactive({kind:'claim',number:'',date:TODAY,status:'Направлена',comment:''});
+    const promiseOptions=[{value:'custom',label:'Своя дата'},{value:'month',label:'Конец текущего месяца'},{value:'next-month',label:'Конец следующего месяца'}];
+
+    const form = reactive({ date:TODAY,promiseChoice:"custom", callbackOn: "", type: "call", result: "Дозвон", promise: "", comment: "" });
     const errors = reactive({ result: "", promise: "" });
 
+    const lastCall=computed(()=>client.value?callSummary(client.value,store.reportPeriod):{status:"Не звонили",count:0,missed:0});
     const claims = computed(() => client.value?.claims ?? []);
     const sanctions = computed(() => client.value?.sanctions ?? []);
 
+    const interactions = computed(() => (client.value?.events ?? []).filter(e=>["call","email","comment"].includes(e.type) || (e.type === 'system' && cycleTitle(e.result))));
     const timeline = computed(() => {
       if (!metrics.value) return [];
       let previousTotal = null;
       const items = metrics.value.history.map((item, index) => {
-        const total = item.total ?? previousTotal;
+        if(index===0||metrics.value.history[index-1].period!==item.period)previousTotal=null;
+ const total = item.total ?? previousTotal;
         const share = total > 0 ? Math.round((item.unsent / total) * 100) : null;
-        const row = { ...item, total, share, inherited: item.total == null && previousTotal != null, current: index === metrics.value.history.length - 1 };
+        const row = { ...item, total, share, inherited: item.inherited || item.total == null && previousTotal != null, current: index === metrics.value.history.length - 1 };
         previousTotal = total;
         return row;
       });
       if (metrics.value.missing) {
         items.push({
-          period: LATEST_PERIOD,
+          period: store.reportPeriod,
           date: null,
           total: previousTotal,
           unsent: null,
@@ -72,16 +101,12 @@ export default defineComponent({
       return items;
     });
 
-    const stageOptions = [
-      { value: "Не в работе", label: "Не в работе" },
-      { value: "В работе", label: "В работе" },
-      { value: "Ожидание", label: "Ожидание" },
-      { value: "Закрыт", label: "Закрыт" },
-    ];
     const resultOptions = [
       { value: "Дозвон", label: "Дозвон" },
       { value: "Обещание", label: "Обещание" },
       { value: "Отказ", label: "Отказ" },
+      {value:"Перенос",label:"Перенос звонка"},
+      {value:"Не тот администратор",label:"Не тот администратор"},
       { value: "Недозвон", label: "Недозвон" },
     ];
     const typeOptions = [
@@ -92,9 +117,10 @@ export default defineComponent({
 
     function openCall() {
       form.type = "call";
+ form.date=TODAY;form.promiseChoice="custom";
       form.result = "Дозвон";
       form.promise = "";
-      form.stage = client.value?.stage ?? "В работе";
+      form.callbackOn = "";
       form.comment = "";
       errors.result = "";
       errors.promise = "";
@@ -102,12 +128,23 @@ export default defineComponent({
     }
 
     async function saveCall() {
+      if(form.type==='call'&&form.result==='Обещание'&&form.promiseChoice!=='custom'){
+       const [y,m]=form.date.split('-').map(Number);const end=new Date(Date.UTC(y,m+(form.promiseChoice==='next-month'?1:0),0));form.promise=end.toISOString().slice(0,10);
+      }
+
       errors.result = form.type === "call" && !form.result ? "Укажите итог звонка." : "";
-      errors.promise = form.result === "Обещание" && !form.promise ? "Укажите дату обещания." : "";
-      if (form.promise && form.promise < TODAY) errors.promise = "Дата обещания не может быть в прошлом.";
+      if (form.type === "call" && form.result === "Перенос" && (!form.callbackOn || form.callbackOn < form.date)) { errors.promise = "Укажите дату повторного звонка не раньше сегодня."; return; }
+      errors.promise = form.type === "call" && form.result === "Обещание" && !form.promise ? "Укажите дату обещания." : "";
+      if (form.type === "call" && form.result === "Обещание" && form.promise && form.promise < form.date) errors.promise = "Дата обещания не может быть в прошлом.";
       if (errors.result || errors.promise) return;
       loading.call = true;
-      const result = await addEvent(client.value.id, { ...form }, props.actor);
+      const payload = {type:form.type,comment:form.comment,date:form.date};
+      if(form.type === 'call') {
+        payload.result=form.result;
+        if(form.result === 'Обещание'){payload.promise=form.promise;payload.promiseLabel=promiseOptions.find(o=>o.value===form.promiseChoice)?.label;}
+        if(form.result === 'Перенос')payload.callbackOn=form.callbackOn;
+      }
+      const result = await addEvent(client.value.id, payload, props.actor);
       loading.call = false;
       if (!result.ok) {
         pushToast("Не удалось сохранить", result.message, "error");
@@ -133,15 +170,36 @@ export default defineComponent({
       else pushToast("Не удалось забрать", result.message, "error");
     }
 
-    async function reassign() {
-      loading.reassign = true;
-      const result = await reassignClient(client.value.id, props.actor, reassignTarget.value);
-      loading.reassign = false;
-      if (result.ok) {
-        reassignOpen.value = false;
-        pushToast("Ответственный изменён", `Клиент закреплён за ${result.ownerName}.`);
-      } else {
-        pushToast("Не удалось переназначить", result.message, "error");
+
+    async function transfer(){const r=await reassignClient(client.value.id,props.actor,target.value);if(r.ok){transferOpen.value=false;pushToast('Клиент передан','Ответственный изменён');}else pushToast('Не удалось передать',r.message,'error');}
+    async function release(){const r=await releaseClient(client.value.id,props.actor);if(r.ok)pushToast('Клиент освобождён','Освобождение записано в истории');else pushToast('Не удалось освободить',r.message,'error');}
+    async function saveAction(){const r=await addClientAction(client.value.id,{...actionForm},props.actor);if(r.ok){actionOpen.value=false;pushToast('Запись сохранена','Реквизиты письма добавлены в историю');}else pushToast('Не удалось сохранить',r.message,'error');}
+
+    async function recordLetter(subject) {
+      if (loading.letter || !canAct.value || cycle.value.completed) return;
+      loading.letter = true;
+      try {
+        const result = await addEvent(client.value.id, { type:'email', date:TODAY, comment:subject }, props.actor);
+        if (result.ok) {
+          letterOpen.value = false;
+          pushToast('Письмо отмечено отправленным', subject);
+        } else pushToast('Не удалось сохранить письмо', result.message, 'error');
+      } finally {
+        loading.letter = false;
+      }
+    }
+
+    async function updateCycle() {
+      if (loading.cycle || !canManageCycle.value || (!cycle.value.completed && !canCompleteCycle.value)) return;
+      const reopen = cycle.value.completed;
+      const period = store.reportPeriod;
+      loading.cycle = true;
+      try {
+        const result = await changeWorkCycle(client.value.id, period, reopen ? 'reopen' : 'complete', props.actor);
+        if (result.ok) pushToast(reopen ? 'Обзвон возобновлён' : 'Обзвон завершён', periodLabel(period));
+        else pushToast('Не удалось изменить состояние обзвона', result.message, 'error');
+      } finally {
+        loading.cycle = false;
       }
     }
 
@@ -159,46 +217,36 @@ export default defineComponent({
       return "записей";
     }
 
-    function badgeToneFor(dynamics) {
-      if (dynamics === "Уменьшается") return "success";
-      if (dynamics === "Растёт") return "danger";
-      if (dynamics === "Нет наблюдения") return "warning";
-      if (dynamics === "Повторный") return "info";
-      return "neutral";
-    }
+
 
     return {
       client,
-      metrics,
+      metrics,lastCall,
       isAdmin,
       canAct,
+      cycle, canManageCycle, canCompleteCycle, updateCycle, cycleTitle, store,
       loading,
-      callOpen,
-      reassignOpen,
-      aiOpen,
-      reassignTarget,
-      operatorOptions,
+      callOpen, transferOpen, actionOpen,target,operatorOptions,openTransfer,transferBusy,transfer,release,actionForm,saveAction,promiseOptions,
+      letterOpen, operatorName, recordLetter,
       form,
       errors,
       claims,
       sanctions,
       timeline,
-      stageOptions,
       resultOptions,
       typeOptions,
       openCall,
       saveCall,
       take,
       takeOver,
-      reassign,
       badgeToneFor,
       eventWord,
       plural,
       formatDate,
       periodLabel,
-      users,
+      accountDetails,
       TODAY,
-      EVENT_ICONS,
+      EVENT_ICONS, interactions,
     };
   },
   template: `
@@ -208,38 +256,94 @@ export default defineComponent({
           <button type="button" class="btn btn--ghost btn--sm" @click="$emit('back')">← Назад</button>
           <div class="row row--wrap page__title-row">
             <h1>{{ client.name }}</h1>
-            <UiBadge :tone="client.stage === 'В работе' ? 'accent' : client.stage === 'Закрыт' ? 'neutral' : 'warning'">{{ client.stage }}</UiBadge>
+            <UiBadge v-if="cycle.completed" tone="success">Обзвон завершён</UiBadge>
+            <UiBadge v-else :tone="client.stage === 'В работе' ? 'accent' : client.stage === 'Закрыт' ? 'neutral' : 'warning'">{{ client.stage }}</UiBadge>
             <UiBadge :tone="badgeToneFor(metrics.dynamics)">{{ metrics.dynamics }}</UiBadge>
             <UiBadge v-if="metrics.missing" tone="warning" dot>Нет в последнем срезе</UiBadge>
           </div>
           <p class="page__subtitle mono">КЦР {{ client.externalId }} · ИНН {{ client.inn }} · КПП {{ client.kpp }}</p>
         </div>
         <div class="row row--wrap">
-          <UiButton v-if="metrics.free && !isAdmin" variant="secondary" :loading="loading.take" @click="take">Взять в работу</UiButton>
-          <UiButton v-if="canAct && client.stage !== 'Закрыт'" variant="primary" @click="openCall">Зафиксировать взаимодействие</UiButton>
-          <UiButton v-if="!canAct && metrics.owner && !isAdmin" variant="secondary" :loading="loading.takeOver" @click="takeOver">Забрать в работу</UiButton>
-          <UiButton v-if="isAdmin" variant="secondary" @click="reassignOpen = true">Переназначить</UiButton>
-          <UiButton variant="secondary" @click="aiOpen = true">ИИ-помощник</UiButton>
+          <UiButton v-if="canAct" variant="secondary" :loading="transferBusy" @click="openTransfer">Передать оператору</UiButton>
+ <UiButton v-if="canAct" variant="secondary" @click="release">Освободить</UiButton>
+ <UiButton v-if="isAdmin" variant="secondary" @click="actionOpen=true">Претензия / санкция</UiButton>
+ <UiButton v-if="metrics.free && !isAdmin" variant="secondary" :loading="loading.take" @click="take">Взять в работу</UiButton>
+          <UiButton v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" variant="primary" @click="openCall">Зафиксировать взаимодействие</UiButton>
+          <UiButton v-if="!canAct && !cycle.completed && metrics.owner && !isAdmin" variant="secondary" :loading="loading.takeOver" @click="takeOver">Забрать в работу</UiButton>
         </div>
       </div>
 
+      <div class="client-overview section">
+        <UiCard title="Связаться с клиентом" class="client-contact-card">
+          <template v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" #actions>
+            <UiButton size="sm" @click="letterOpen = true">Сформировать письмо</UiButton>
+          </template>
+          <div v-if="client.contact.details" class="section">{{ client.contact.details }}</div>
+          <div class="client-contact-grid">
+            <div>
+              <strong>Контактное лицо</strong>
+              <p>{{ client.contact.name || 'Не указано' }}</p>
+              <p><a v-if="client.contact.phone && client.contact.phone !== '—'" :href="'tel:' + client.contact.phone">{{ client.contact.phone }}</a><span v-else>Телефон не указан</span></p>
+              <p><a v-if="client.contact.email && client.contact.email !== '—'" :href="'mailto:' + client.contact.email">{{ client.contact.email }}</a><span v-else>Почта не указана</span></p>
+            </div>
+            <div>
+              <strong>Последний звонок</strong>
+              <p>{{ lastCall.status }}</p>
+              <p>Звонков: {{ lastCall.count }}. Недозвонов: {{ lastCall.missed }}.</p>
+              <p v-if="lastCall.lastDate">Дата звонка: {{ formatDate(lastCall.lastDate) }}</p>
+              <p v-if="lastCall.callbackOn">Перезвонить: {{ formatDate(lastCall.callbackOn) }}</p>
+            </div>
+          </div>
+        </UiCard>
+        <UiCard title="Работа с клиентом">
+          <div class="kv">
+            <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
+            <div class="kv__key">Обзвон</div><div class="kv__value">
+              <UiBadge v-if="cycle.completed" tone="success">Завершён</UiBadge>
+              <span v-else>{{ client.stage }}</span>
+            </div>
+          </div>
+          <div v-if="cycle.completed || cycle.newDebt || canManageCycle" class="client-cycle-controls">
+            <p class="small muted">{{ periodLabel(store.reportPeriod) }}<template v-if="cycle.completed"> · {{ formatDate(cycle.event.date) }} · {{ cycle.event.author }}</template></p>
+            <p v-if="cycle.newDebt" class="small">В новом срезе снова есть непереданные документы.</p>
+            <p v-if="canManageCycle && !cycle.completed && !canCompleteCycle" class="small muted">Завершение доступно после среза с нулём непереданных документов.</p>
+            <UiButton v-if="canManageCycle && (cycle.completed || canCompleteCycle)" size="sm" variant="secondary" :loading="loading.cycle" @click="updateCycle">
+              {{ cycle.completed ? 'Возобновить обзвон' : 'Завершить обзвон за период' }}
+            </UiButton>
+          </div>
+        </UiCard>
+        <UiCard title="Претензии и санкции" :subtitle="claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей'">
+          <div v-if="claims.length" class="stack stack--sm section">
+            <div v-for="claim in claims" :key="claim.id" class="attention-item">
+              <div>
+                <div class="table__primary">Претензия № {{ claim.number }}</div>
+                <div class="table__secondary">{{ formatDate(claim.date) }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
+                <p v-if="claim.reason" class="small">{{ claim.reason }}</p>
+              </div>
+              <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
+            </div>
+          </div>
+          <div v-if="sanctions.length" class="stack stack--sm section">
+            <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
+              <div>
+                <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
+                <div class="table__secondary">{{ formatDate(sanction.date) }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
+                <p v-if="sanction.comment || sanction.amount" class="small">{{ sanction.comment || sanction.amount }}</p>
+              </div>
+              <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
+            </div>
+          </div>
+        </UiCard>
+      </div>
       <div v-if="metrics.missing" class="callout callout--warning section">
         <div class="callout__icon">!</div>
         <div>
           <div class="callout__title">Клиента нет в последнем срезе</div>
-          <div>Последний известный срез: {{ metrics.last ? periodLabel(metrics.last.period) : '—' }}, {{ metrics.unsent }} из {{ metrics.total }}. Клиент не удалён и не попадает в автоматический список. Отсутствие в выгрузке не означает отсутствие долга — правило В-30 требует уточнения.</div>
+          <div>За выбранный период нет актуальных показателей. Проверьте прежние срезы в истории клиента.</div>
         </div>
       </div>
 
-      <div v-if="metrics.overdue" class="callout callout--danger section">
-        <div class="callout__icon">!</div>
-        <div>
-          <div class="callout__title">Срок обещания истёк {{ metrics.overdueDays }} дн. назад</div>
-          <div>Долг: {{ metrics.unsent }} из {{ metrics.total }} ({{ metrics.share }}%). Признак «нужен повторный контакт» установлен. Решение о втором звонке принимает человек — правило В-28.</div>
-        </div>
-      </div>
-
-      <div v-if="metrics.inherited" class="callout callout--accent section">
+      <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent section">
         <div class="callout__icon">i</div>
         <div>
           <div class="callout__title">Всего документов унаследовано</div>
@@ -251,58 +355,53 @@ export default defineComponent({
         <div class="callout__icon">↻</div>
         <div>
           <div class="callout__title">Повторный цикл</div>
-          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? users[client.previousOwner].name : '—' }}. Предположение В-29: предлагать прежнего оператора и пометку о прошлой претензии; в макете показаны оба признака.</div>
+          <div>Предыдущий цикл закрыт. Прежний ответственный: {{ client.previousOwner ? accountDetails(client.previousOwner)?.name || 'Оператор' : '—' }}.</div>
         </div>
       </div>
 
       <div class="grid grid--sidebar">
         <div class="stack stack--lg">
-          <UiCard class="client-overview" title="Документы и сроки" :subtitle="metrics.last ? 'Последний срез: ' + periodLabel(metrics.last.period) : 'Нет наблюдений'">
-            <div class="grid grid--2">
-              <div class="stat">
-                <div class="stat__label">Всего документов</div>
-                <div class="stat__value">{{ metrics.total ?? '—' }}</div>
-                <div v-if="metrics.inherited" class="stat__hint">Унаследовано</div>
-              </div>
-              <div class="stat stat--warning">
-                <div class="stat__label">Не передано</div>
-                <div class="stat__value">{{ metrics.last ? metrics.unsent : '—' }}</div>
-                <div class="stat__hint">{{ metrics.share == null ? 'Доля не рассчитана' : metrics.share + '% от всего' }}</div>
-              </div>
-              <div class="stat">
-                <div class="stat__label">Динамика</div>
-                <div class="stat__value">{{ metrics.dynamics }}</div>
-                <div class="stat__hint">{{ metrics.delta == null ? 'Нет предыдущего среза' : (metrics.delta > 0 ? '+' : '') + metrics.delta + ' документов' }}</div>
-              </div>
-              <div class="stat">
-                <div class="stat__label">Обещание</div>
-                <div class="stat__value">{{ client.promise ? formatDate(client.promise) : '—' }}</div>
-                <div class="stat__hint">{{ client.promise ? (metrics.overdue ? 'Просрочено' : 'В срок') : 'Не зафиксировано' }}</div>
+          <UiCard title="События" :subtitle="interactions.length + ' ' + eventWord(interactions.length)">
+            <template #actions>
+              <UiButton v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" size="sm" variant="secondary" @click="openCall">Добавить</UiButton>
+            </template>
+            <div v-if="interactions.length">
+              <div v-for="event in interactions" :key="event.id" class="event">
+                <div class="event__icon">{{ EVENT_ICONS[event.type] || '•' }}</div>
+                <div>
+                  <div class="event__head">
+                    <div class="event__title">{{ event.title }}</div>
+                    <div class="event__date">{{ formatDate(event.date) }}</div>
+                  </div>
+                  <div class="event__text">{{ event.text }}</div>
+                  <div v-if="event.type === 'system' && cycleTitle(event.result)" class="event__text">{{ periodLabel(event.period) }}</div>
+                  <div v-if="event.callbackOn">Перезвонить: {{ formatDate(event.callbackOn) }}</div>
+                  <div v-if="event.promise" class="event__text">Обещание: {{ formatDate(event.promise) }} · {{ event.author }}</div>
+                  <div v-else class="event__text">{{ event.author }}</div>
+                </div>
               </div>
             </div>
-            <div class="divider"></div>
-            <div v-if="metrics.transferredPercent != null" class="client-progress">
-              <div class="row row--between">
-                <span>Передано оригиналов</span>
-                <strong>{{ metrics.transferred }} из {{ metrics.total }}</strong>
-              </div>
-              <progress :value="metrics.transferredPercent" max="100" aria-label="Доля переданных оригиналов"></progress>
-            </div>
-            <p v-else class="muted small">Долю переданных оригиналов пока нельзя рассчитать.</p>
+            <UiEmpty v-else icon="☎" title="Событий пока нет" text="Первый звонок появится здесь." />
+          </UiCard>
+          <UiCard title="Документы выбранного периода" :subtitle="metrics.missing ? 'Нет наблюдения' : periodLabel(metrics.last.period)">
+            <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.missing ? '—' : (metrics.total ?? '—') }}</div>
+            <div class="kv__key">Не передано</div><div class="kv__value">{{ metrics.missing ? 'Нет среза' : metrics.unsent }}</div>
+            <div class="kv__key">Доля долга</div><div class="kv__value">{{ metrics.missing || metrics.share == null ? '-' : metrics.share + '%' }}</div>
+            <div class="kv__key">Срок передачи</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : 'Не указан' }}</div></div>
           </UiCard>
 
           <UiCard title="История срезов" subtitle="Данные и звонки прошлых циклов сохранены">
             <div class="timeline">
               <div
                 v-for="item in timeline"
-                :key="item.period"
+                :key="item.period + '-' + (item.date ?? 'missing')"
                 :class="['timeline__item', item.current ? 'is-current' : '', item.missing ? 'is-missing' : '']"
               >
                 <div class="timeline__dot"></div>
                 <div class="timeline__line"></div>
                 <div class="timeline__body">
                   <div class="timeline__head">
-                    <div class="timeline__period">{{ periodLabel(item.period) }}</div>
+                    <div class="timeline__period">{{ periodLabel(item.period) }}<span v-if="item.date"> · {{ formatDate(item.date) }}</span></div>
                     <div class="row">
                       <UiBadge v-if="item.missing" tone="warning">Нет в срезе</UiBadge>
                       <UiBadge v-else-if="item.closed" tone="success">Цикл закрыт</UiBadge>
@@ -322,100 +421,44 @@ export default defineComponent({
             </div>
           </UiCard>
 
-          <UiCard title="События" :subtitle="client.events.length + ' ' + eventWord(client.events.length)">
-            <template #actions>
-              <UiButton v-if="canAct && client.stage !== 'Закрыт'" size="sm" variant="secondary" @click="openCall">Добавить</UiButton>
-            </template>
-            <div v-if="client.events.length">
-              <div v-for="event in client.events" :key="event.id" class="event">
-                <div class="event__icon">{{ EVENT_ICONS[event.type] || '•' }}</div>
-                <div>
-                  <div class="event__head">
-                    <div class="event__title">{{ event.title }}</div>
-                    <div class="event__date">{{ formatDate(event.date) }}</div>
-                  </div>
-                  <div class="event__text">{{ event.text }}</div>
-                  <div v-if="event.promise" class="event__text">Обещание: {{ formatDate(event.promise) }} · {{ event.author }}</div>
-                  <div v-else class="event__text">{{ event.author }}</div>
-                </div>
-              </div>
-            </div>
-            <UiEmpty v-else icon="☎" title="Событий пока нет" text="Первый звонок появится здесь." />
-          </UiCard>
+
         </div>
 
         <div class="stack stack--lg">
-          <UiCard title="Контакт">
-            <div class="kv">
-              <div class="kv__key">Контактное лицо</div><div class="kv__value">{{ client.contact.name }}</div>
-              <div class="kv__key">Телефон</div><div class="kv__value">{{ client.contact.phone }}</div>
-              <div class="kv__key">Email</div><div class="kv__value">{{ client.contact.email }}</div>
-              <div class="kv__key">Ответственный</div><div class="kv__value">{{ metrics.ownerName }}</div>
-              <div class="kv__key">Этап</div><div class="kv__value">{{ client.stage }}</div>
-              <div class="kv__key">Обещание</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : '—' }}</div>
-            </div>
-            <div class="divider"></div>
-            <div class="stack stack--sm">
-              <UiButton v-if="canAct && client.stage !== 'Закрыт'" variant="primary" block @click="openCall">☎ Зафиксировать взаимодействие</UiButton>
-              <UiButton v-if="metrics.free && !isAdmin" variant="secondary" block :loading="loading.take" @click="take">Взять в работу</UiButton>
-              <UiButton v-if="isAdmin" variant="secondary" block @click="reassignOpen = true">Переназначить оператора</UiButton>
-              <UiButton v-if="!canAct && !isAdmin" variant="secondary" block :loading="loading.takeOver" @click="takeOver">Забрать в работу</UiButton>
-            </div>
-          </UiCard>
-
-          <UiCard title="Претензии и санкции" :subtitle="claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей'">
-            <div v-if="claims.length" class="stack stack--sm section">
-              <div v-for="claim in claims" :key="claim.id" class="attention-item">
-                <div>
-                  <div class="table__primary">Претензия № {{ claim.number }}</div>
-                  <div class="table__secondary">{{ formatDate(claim.date) }} · {{ claim.reason }}</div>
-                </div>
-                <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
-              </div>
-            </div>
-            <div v-if="sanctions.length" class="stack stack--sm section">
-              <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
-                <div>
-                  <div class="table__primary">{{ sanction.type }}</div>
-                  <div class="table__secondary">{{ formatDate(sanction.date) }} · {{ sanction.amount }}</div>
-                </div>
-                <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
-              </div>
-            </div>
-            <UiEmpty v-if="!claims.length && !sanctions.length" icon="✓" title="Претензий нет" text="История претензий и санкций пуста." />
-          </UiCard>
-
-          <UiCard title="Что важно знать" soft>
+          <UiCard v-if="client.previousClaim || (!cycle.completed && metrics.overdue) || metrics.missing || metrics.inherited" title="Что важно знать" soft>
             <div class="stack stack--sm small">
               <div v-if="client.previousClaim" class="callout callout--warning">
                 <div class="callout__icon">!</div>
                 <div><strong>Прошлая претензия.</strong> В прошлом цикле была претензия. Проверьте историю перед звонком.</div>
               </div>
-              <div v-if="metrics.overdue" class="callout callout--danger">
+              <div v-if="!cycle.completed && metrics.overdue" class="callout callout--danger">
                 <div class="callout__icon">!</div>
-                <div><strong>Срок прошёл.</strong> Сравните долг с обещанием: даже частичное уменьшение не закрывает вопрос автоматически.</div>
+                <div><strong>Наступила дата звонка.</strong> Проверьте перенос последнего звонка.</div>
               </div>
               <div v-if="metrics.missing" class="callout callout--warning">
                 <div class="callout__icon">?</div>
-                <div><strong>Нет в выгрузке.</strong> Не интерпретируйте пропуск как «долга нет».</div>
+                <div><strong>Нет в актуальном срезе.</strong> Количество непереданных документов неизвестно.</div>
               </div>
-              <div v-if="metrics.inherited" class="callout callout--accent">
+              <div v-if="!metrics.missing && metrics.inherited" class="callout callout--accent">
                 <div class="callout__icon">i</div>
-                <div><strong>Неполный срез.</strong> «Всего» взято из предыдущего периода, доля пересчитана.</div>
+                <div><strong>Неполный срез.</strong> «Всего» взято из предыдущего среза того же периода, доля пересчитана.</div>
               </div>
             </div>
           </UiCard>
         </div>
       </div>
 
+      <LetterDialog :open="letterOpen" :busy="loading.letter" :client="client" :period="store.reportPeriod" :author="operatorName" @close="letterOpen = false" @record="recordLetter" />
       <UiModal :open="callOpen" title="Зафиксировать событие" :subtitle="client.name" @close="callOpen = false">
+        <UiInput v-if="form.type === 'call' && form.result === 'Перенос'" v-model="form.callbackOn" type="date" label="Дата повторного звонка" :error="errors.promise" />
         <div class="stack">
+ <UiInput v-model="form.date" type="date" label="Дата события" :max="TODAY" required />
           <UiSelect v-model="form.type" :options="typeOptions" label="Тип события" />
           <template v-if="form.type === 'call'">
             <UiSelect v-model="form.result" :options="resultOptions" label="Итог звонка" required :error="errors.result" />
-            <UiInput v-if="form.result === 'Обещание'" v-model="form.promise" type="date" label="Дата обещания" required :error="errors.promise" :min="TODAY" />
+            <UiSelect v-if="form.result === 'Обещание'" v-model="form.promiseChoice" :options="promiseOptions" label="Срок передачи документов" />
+ <UiInput v-if="form.result === 'Обещание' && form.promiseChoice === 'custom'" v-model="form.promise" type="date" label="Дата обещания" required :error="errors.promise" :min="form.date" />
           </template>
-          <UiSelect v-model="form.stage" :options="stageOptions" label="Этап после контакта" />
           <label class="field">
             <span class="field__label">Комментарий</span>
             <textarea v-model="form.comment" class="textarea" placeholder="Что обсудили, что обещал клиент"></textarea>
@@ -427,73 +470,24 @@ export default defineComponent({
         </template>
       </UiModal>
 
-      <UiModal :open="reassignOpen" title="Переназначить клиента" subtitle="Доступно только администратору" @close="reassignOpen = false">
-        <div class="stack">
-          <div class="callout callout--accent">
-            <div class="callout__icon">i</div>
-            <div>Текущий ответственный: <strong>{{ metrics.ownerName }}</strong>. Переназначение попадёт в историю.</div>
-          </div>
-          <UiSelect
-            v-model="reassignTarget"
-            :options="operatorOptions"
-            label="Новый ответственный"
-          />
-        </div>
-        <template #footer>
-          <UiButton variant="secondary" @click="reassignOpen = false">Отмена</UiButton>
-          <UiButton variant="primary" :loading="loading.reassign" @click="reassign">Назначить</UiButton>
-        </template>
+      <UiModal :open="transferOpen" title="Передать клиента" @close="transferOpen=false">
+        <UiSelect v-if="operatorOptions.length" v-model="target" :options="operatorOptions" label="Ответственный оператор" />
+        <p v-else>Нет доступных операторов для передачи.</p>
+        <template #footer><UiButton variant="secondary" @click="transferOpen=false">Отмена</UiButton><UiButton :disabled="!target" @click="transfer">Передать</UiButton></template>
+      </UiModal>
+      <UiModal :open="actionOpen" title="Претензия или санкция" @close="actionOpen=false">
+        <p class="small">Клиент: <strong>{{client.name}}</strong> · КЦР {{client.externalId}}</p>
+        <UiSelect v-model="actionForm.kind" :options="[{value:'claim',label:'Претензия'},{value:'sanction',label:'Санкция'}]" label="Вид" />
+        <UiInput v-model="actionForm.number" label="Номер официального письма" required />
+        <UiInput v-model="actionForm.date" type="date" label="Дата официального письма" required />
+        <UiInput v-model="actionForm.status" label="Статус" required />
+        <UiInput v-model="actionForm.comment" label="Комментарий" />
+        <template #footer><UiButton variant="secondary" @click="actionOpen=false">Отмена</UiButton><UiButton @click="saveAction">Сохранить запись</UiButton></template>
       </UiModal>
 
-      <UiModal :open="aiOpen" title="ИИ-помощник" subtitle="Только чтение · демонстрационная выжимка" size="lg" @close="aiOpen = false">
-        <div class="stack">
-          <div class="callout callout--accent">
-            <div class="callout__icon">i</div>
-            <div>Помощник анализирует только имеющиеся данные. Он не меняет статусы, не принимает решения и не выполняет действия.</div>
-          </div>
 
-          <div>
-            <h3>Краткая выжимка</h3>
-            <p class="muted small section">{{ client.name }} · {{ metrics.dynamics }} · {{ client.stage }}. Ответственный: {{ metrics.ownerName }}. Долг: {{ metrics.unsent }} из {{ metrics.total ?? '—' }} ({{ metrics.share == null ? '—' : metrics.share + '%' }}).</p>
-          </div>
 
-          <div class="grid grid--2">
-            <div class="kv">
-              <div class="kv__key">Последний срез</div><div class="kv__value">{{ metrics.last ? periodLabel(metrics.last.period) : '—' }}</div>
-              <div class="kv__key">Передано</div><div class="kv__value">{{ metrics.transferred ?? '—' }}</div>
-              <div class="kv__key">Не передано</div><div class="kv__value">{{ metrics.unsent }}</div>
-              <div class="kv__key">Обещание</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : '—' }}</div>
-            </div>
-            <div class="kv">
-              <div class="kv__key">Претензии</div><div class="kv__value">{{ claims.length }}</div>
-              <div class="kv__key">Санкции</div><div class="kv__value">{{ sanctions.length }}</div>
-              <div class="kv__key">Просрочка</div><div class="kv__value">{{ metrics.overdue ? metrics.overdueDays + ' дн.' : 'нет' }}</div>
-              <div class="kv__key">Пропуск среза</div><div class="kv__value">{{ metrics.missing ? 'да' : 'нет' }}</div>
-            </div>
-          </div>
 
-          <div>
-            <h3>Последние взаимодействия</h3>
-            <div v-if="client.events.length" class="stack stack--sm section">
-              <div v-for="event in client.events.slice(0, 3)" :key="event.id" class="event-link">
-                <div class="row row--between"><span class="table__primary">{{ event.title }}</span><span class="small muted">{{ formatDate(event.date) }}</span></div>
-                <div class="table__secondary">{{ event.text }}</div>
-              </div>
-            </div>
-            <div v-else class="muted small">Событий нет.</div>
-          </div>
-
-          <div v-if="claims.length">
-            <h3>Претензии</h3>
-            <div class="stack stack--sm section">
-              <div v-for="claim in claims" :key="claim.id" class="table__secondary">№ {{ claim.number }} от {{ formatDate(claim.date) }} · {{ claim.status }} · {{ claim.reason }}</div>
-            </div>
-          </div>
-        </div>
-        <template #footer>
-          <UiButton variant="secondary" @click="aiOpen = false">Закрыть</UiButton>
-        </template>
-      </UiModal>
     </div>
 
     <div v-else class="page">

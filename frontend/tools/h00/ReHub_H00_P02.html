@@ -1,0 +1,137 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Re:Hub — пользовательский замер H-00</title>
+<style>body{font:16px system-ui;background:#f4f6fa;color:#18314c;max-width:1000px;margin:30px auto;padding:0 20px}section{background:white;border:1px solid #dce3ec;border-radius:14px;padding:22px;margin:18px 0}label{display:inline-block;margin:8px 14px 8px 0}button,input,select,textarea{font:inherit;padding:9px;border:1px solid #aabaca;border-radius:6px}button{cursor:pointer;background:#e7eff9}button:disabled{opacity:.5;cursor:default}textarea{display:block;width:90%;min-height:90px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;padding:8px;border-bottom:1px solid #dce3ec}.muted{color:#53667a}#timer{font-size:32px;font-variant-numeric:tabular-nums}#error{color:#9d231d}output{white-space:pre-wrap}a{color:#2259a1}[hidden]{display:none!important}</style>
+<main><h1>Пользовательский замер H-00</h1>
+<p>Проходы второго участника. Сначала Re:Hub с набором A, затем Excel / Calc с набором B.</p>
+<section id="setup"><h2>Новая сессия</h2><label>Код участника 2 <input id="person2" autocomplete="off"></label><p><button id="create">Создать сессию</button></p></section>
+<section id="session" hidden><h2 id="task-heading"></h2><p id="assignment"></p><p class="muted">Нажмите «Начать», когда участник готов. С этого момента учитываются чтение задания, открытие данных и сохранение ответа. Закрытый или перезагруженный незавершённый проход будет помечен как прерванный.</p><output id="timer" aria-live="off">0,0 с</output><p><button id="start">Начать проход</button></p>
+<div id="work" hidden><p><strong>Задание:</strong> составьте список клиентов III квартала 2026 с непереданными документами от 8 включительно; исключите клиентов без наблюдения, исключённых из работы и тех, кому уже звонили по этому кварталу.</p>
+<div id="excel" hidden><button id="source">Скачать исходные данные для Excel</button><p>Откройте CSV в Excel или LibreOffice Calc, выполните отбор и вставьте ID результата. Не используйте фильтры Re:Hub для этого прохода.</p><label>Загрузить CSV с ответом <input type="file" id="answer-file" accept=".csv,.txt"></label><label for="answer">ID результата, через запятую или с новой строки</label><textarea id="answer"></textarea></div>
+<div id="rehub" hidden><label>Период <select id="period"><option>2026Q2</option><option>2026Q3</option></select></label><label>Непереданных от <input id="minimum" type="number" min="0" value="0"></label><p>Список учитывает наличие наблюдения, исключение и звонки по выбранному периоду.</p><output id="matches"></output></div>
+<p><button id="finish">Завершить и сохранить ответ</button> <button id="abort">Прервать проход</button></p></div></section>
+<section id="results" hidden><h2>Протокол</h2><p id="kind"></p><table><thead><tr><th>Участник</th><th>Инструмент</th><th>Набор</th><th>Секунды</th><th>Точность</th><th>Полнота</th></tr></thead><tbody id="runs"></tbody></table><p id="summary"></p><p><button id="journal">Скачать журнал JSON</button> <button id="protocol">Скачать протокол CSV</button> <button id="reset">Начать новую сессию</button></p></section><p id="error" role="alert"></p></main><script>
+function callSummary(client, period = null) {
+  const unknownPeriod = Boolean(period && (client.events ?? []).some(e => e.type === 'call' && !e.period));
+  const calls = (client.events ?? []).filter(e => e.type === 'call' && (!period || e.period === period));
+  const last = [...calls].sort((a,b) => String(b.date).localeCompare(String(a.date)))[0];
+  return { unknownPeriod, count: calls.length, missed: calls.filter(e => e.result === 'Недозвон').length,
+    status: (last?.result === 'Не тот контакт' ? 'Не тот администратор' : last?.result) ?? (unknownPeriod ? 'Период прежних звонков не указан' : 'Не звонили'), lastDate: last?.date ?? null, callbackOn: last?.callbackOn ?? null };
+}
+function eligibleForCall(client, period, latestDate=null) {
+  const observations=[...client.history].filter(item=>item.period===period).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
+  const observation=observations.at(-1);
+  const total=observation?.total??observations.filter(h=>h.observed!==false&&h.total!=null).at(-1)?.total;
+  if(latestDate&&observation?.date<latestDate)return false;
+  return Boolean(client.active !== false && !client.excluded && !client.inactive &&
+    client.stage !== 'Закрыт' && observation && observation.observed !== false && observation.unsent > 0 && ((total>0&&observation.unsent/total>=0.05)||(client.tags??[]).some(t=>['Новичок','newcomer'].includes(t))||(client.joinedOn&&client.joinedOn<=new Date().toISOString().slice(0,10)&&new Date(client.joinedOn)>=new Date(new Date().setMonth(new Date().getMonth()-6)))));
+}
+function visibleSelection(selected, rows) {
+  const visible = new Set(rows.map(row => row.client.id));
+  return selected.filter(id => visible.has(id));
+}
+function csvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+@\-\t\r]/.test(text)) text = "'" + text;
+  return '"' + text.replaceAll('"', '""') + '"';
+}
+
+const periods = ["2026Q2", "2026Q3"];
+
+function sample(group) {
+  if (!["A", "B"].includes(group)) throw new RangeError("Unknown pilot group");
+  const offset = group === "A" ? 0 : 15;
+  return Array.from({length: 15}, (_, index) => {
+    const number = offset + index + 1;
+    const client = `PILOT-${String(number).padStart(2, "0")}`;
+    return {
+      client,
+      periods: periods.map((period, k) => ({
+        period, observed: !(index % 7 === 0 && k === 1),
+        unsent: (index * 7 + k * 5) % 18,
+        contacted: index % 4 === k,
+        promise: index % 4 === k ? `2026-11-${String(10 + index % 15)}` : "",
+      })),
+      excluded: index % 6 === 0,
+    };
+  });
+}
+
+function callList(rows, period, minimum) {
+  return rows.filter(({excluded, periods: values}) => {
+    const observation = values.find(item => item.period === period);
+    return !excluded && observation?.observed && observation.unsent >= minimum && !observation.contacted;
+  });
+}
+
+const STUDY_VERSION='h00-browser-v1';
+const plan=[{person:1,tool:'rehub',group:'A'},{person:1,tool:'excel',group:'B'}];
+function createStudy(participants,executor='human') {
+ const names=participants.map(x=>x.trim());
+ if(names.length!==2||names.some(x=>!x)||new Set(names).size!==2)throw Error('Укажите два разных кода участника');
+ if(!['human','automation'].includes(executor))throw Error('Неизвестный исполнитель');
+ return {version:STUDY_VERSION,executor,participants:names,created_at:new Date().toISOString(),runs:[],aborted:[]};
+}
+function parseIDs(text) {
+ const ids=text.trim().split(/[\s,;]+/).filter(Boolean).map(x=>x.replace(/^"|"$/g,'' )).filter(x=>!['client','external_id','id'].includes(x.toLowerCase()));
+ if(new Set(ids).size!==ids.length)throw Error('В ответе повторяются ID');
+ return ids;
+}
+function finishRun(study,{ids,elapsed_ms,started_at,ended_at,visibility_changes=0}) {
+ const task=plan[study.runs.length];if(!task)throw Error('Все проходы завершены');
+ if(!Number.isFinite(elapsed_ms)||elapsed_ms<=0)throw Error('Некорректное время');
+ if(!started_at||!ended_at||!Number.isFinite(Date.parse(started_at))||!Number.isFinite(Date.parse(ended_at))||Date.parse(ended_at)<Date.parse(started_at))throw Error('Некорректные даты');
+ const allowed=new Set(sample(task.group).map(x=>x.client));
+ if(new Set(ids).size!==ids.length||ids.some(x=>!allowed.has(x)))throw Error('В ответе есть повторные ID или ID другого набора');
+ const expected=new Set(callList(sample(task.group),'2026Q3',8).map(x=>x.client));
+ const selected=new Set(ids),hits=ids.filter(x=>expected.has(x)).length;
+ const excluded=new Set(sample(task.group).filter(x=>x.excluded).map(x=>x.client));
+ const run={participant:study.participants[task.person],tool:task.tool,group:task.group,seconds:elapsed_ms/1000,ids:[...ids],executor:study.executor,started_at,ended_at,elapsed_ms,visibility_changes,source:'browser_monotonic_timer',precision:ids.length?hits/ids.length:0,recall:hits/expected.size,excluded_errors:ids.filter(x=>excluded.has(x)).length,missed_ids:[...expected].filter(x=>!selected.has(x))};
+ study.runs.push(run);return run;
+}
+function journal(study,approvedBy=null) {
+ const gold=Object.fromEntries(['A','B'].map(group=>[group,{all_ids:sample(group).map(x=>x.client),expected:callList(sample(group),'2026Q3',8).map(x=>x.client),excluded:sample(group).filter(x=>x.excluded).map(x=>x.client),approved_by:approvedBy?.trim()||null}]));
+ return {study_version:study.version,data_kind:study.executor==='human'?'measured':'automated',dataset_kind:'synthetic',task:'2026Q3; unsent >= 8; observed; not excluded; not contacted',timing_scope:'from task presentation through result submission; source download and opening included for Excel',gold,runs:study.runs,aborted:study.aborted,complete:study.runs.length===4};
+}
+function sourceCSV(group) {
+ return ['client,period,unsent,contacted,promise,excluded,observed',...sample(group).flatMap(c=>c.periods.map(p=>[c.client,p.period,p.observed?p.unsent:'',Number(p.contacted),p.promise,Number(c.excluded),Number(p.observed)].join(',')))].join('\r\n');
+}
+
+const $=id=>document.getElementById(id),key='rehub-h00-offline-participant-2-v1';
+let study=null,running=null,interval=null,visible=0;
+function save(){localStorage.setItem(key,JSON.stringify({study,unfinished:running?{...running,mono:undefined}:null}));}
+function fail(error){$('error').textContent=error.message;}
+function download(name,text,type='text/plain'){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function task(){return plan[study.runs.length];}
+function selected(){return callList(sample(task().group),$('period').value,Number($('minimum').value)).map(x=>x.client);}
+function filter(){if(running&&task().tool==='rehub')$('matches').textContent=selected().join(', ')||'Список пуст';}
+function render(){
+ $('setup').hidden=Boolean(study);$('session').hidden=!study||study.runs.length===plan.length;$('results').hidden=!study;
+ if(!study)return;
+ const t=task();if(t){$('task-heading').textContent=`Проход ${study.runs.length+1} из 2`;$('assignment').textContent=`Участник ${study.participants[t.person]} · ${t.tool==='excel'?'Excel / Calc':'Re:Hub'} · набор ${t.group}`;}
+ $('start').disabled=Boolean(running);$('work').hidden=!running;
+ $('excel').hidden=!running||t?.tool!=='excel';$('rehub').hidden=!running||t?.tool!=='rehub';
+ $('kind').textContent=study.executor!=='human'?'Фактический автоматизированный прогон. Участников-людей: 0.':'Локальный протокол второго участника. Содержит только два прохода.';
+ $('runs').replaceChildren(...study.runs.map(r=>{const tr=document.createElement('tr');for(const v of [r.participant,r.tool,r.group,r.seconds.toFixed(3),`${(r.precision*100).toFixed(1)}%`,`${(r.recall*100).toFixed(1)}%`])tr.insertCell().textContent=v;return tr;}));
+ const median=xs=>{const a=xs.sort((a,b)=>a-b);return a.length%2?a[(a.length-1)/2]:(a[a.length/2-1]+a[a.length/2])/2;};
+ $('summary').textContent=study.runs.length===plan.length?'Оба прохода сохранены. Скачайте журнал JSON и протокол CSV.':`Завершено ${study.runs.length}/2; прервано: ${study.aborted.length}.`;
+
+}
+try{const stored=JSON.parse(localStorage.getItem(key)||'null');if(stored?.study){study=stored.study;if(stored.unfinished){study.aborted.push({...stored.unfinished,reason:'page_reloaded'});save();}}}catch{localStorage.removeItem(key);}
+$('create').onclick=()=>{try{const code=$('person2').value.trim();if(!code)throw Error('Введите свой код участника');study={executor:'human',participants:['',code],runs:[],aborted:[]};save();render();}catch(e){fail(e);}};
+$('start').onclick=()=>{running={started_at:new Date().toISOString(),mono:performance.now(),task:task()};visible=0;$('error').textContent='';$('period').value='2026Q2';$('minimum').value='0';$('answer').value='';$('answer-file').value='';save();render();filter();interval=setInterval(()=>{$('timer').textContent=((performance.now()-running.mono)/1000).toFixed(1)+' с';},100);};
+$('source').onclick=()=>download(`pilot-${task().group}.csv`,sourceCSV(task().group),'text/csv;charset=utf-8');
+$('answer-file').onchange=async e=>{try{$('answer').value=await e.target.files[0].text();}catch(err){fail(err);}};
+$('finish').onclick=()=>{try{
+ if(!running)throw Error('Сначала начните проход');
+ const ids=task().tool==='excel'?parseIDs($('answer').value):selected();
+ const run=finishRun(study,{ids,elapsed_ms:performance.now()-running.mono,started_at:running.started_at,ended_at:new Date().toISOString(),visibility_changes:visible});
+ clearInterval(interval);running=null;save();download(`answer-${run.participant}-${run.tool}-${run.group}.csv`,['client',...ids].join('\r\n'),'text/csv');$('timer').textContent=run.seconds.toFixed(3)+' с';render();
+ }catch(e){fail(e);}};
+$('abort').onclick=()=>{if(!running)return;study.aborted.push({...running,mono:undefined,reason:'participant_aborted',elapsed_ms:performance.now()-running.mono});clearInterval(interval);running=null;save();render();};
+for(const id of ['period','minimum'])$(id).oninput=filter;
+document.addEventListener('visibilitychange',()=>{if(running)visible++;});
+$('journal').onclick=()=>download('h00-journal.json',JSON.stringify({...journal(study),complete:false,participant_slot:2},null,2),'application/json');
+$('protocol').onclick=()=>{const rows=[['participant','tool','group','seconds','ids','precision','recall','excluded_errors','executor','started_at','ended_at'],...study.runs.map(r=>[r.participant,r.tool,r.group,r.seconds,r.ids.join(' '),r.precision,r.recall,r.excluded_errors,r.executor,r.started_at,r.ended_at])];download('h00-protocol.csv',rows.map(r=>r.map(csvCell).join(',')).join('\r\n'),'text/csv');};
+$('reset').onclick=()=>{if(running){fail(Error('Сначала завершите или прервите проход'));return;}if(study.runs.length&&!confirm('Скачайте журнал перед удалением. Начать новую сессию?'))return;study=null;localStorage.removeItem(key);render();};
+render();
+
+</script></html>

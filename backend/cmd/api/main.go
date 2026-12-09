@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -44,17 +45,33 @@ func main() {
 		log.Printf("DATABASE_URL is empty; data API is disabled")
 	}
 
+	if len(os.Args) > 1 {
+		if len(os.Args) != 3 || os.Args[1] != "set-password" || pool == nil {
+			log.Fatal("usage: rehub-api set-password USERNAME (password on stdin, DATABASE_URL required)")
+		}
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 1024))
+		if err != nil {
+			log.Fatal(err)
+		}
+		password := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+		if err := api.SetPassword(ctx, pool, os.Args[2], password); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("Password updated")
+		return
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /api/probe", probe.NewHandler(pythonURL))
 	writeTimeout := 120 * time.Second
-	if os.Getenv("REHUB_AI_DEMO") == "1" {
-		mux.HandleFunc("POST /ai/query", aiQuery(pythonURL))
-	}
 	api.New(pool, data, pythonURL).Register(mux)
 
+	var handler http.Handler = mux
+	if env("REHUB_AUTH_MODE", "session") != "demo" {
+		handler = api.NewSessions(pool, env("REHUB_SECURE_COOKIE", "false") == "true").Protect(mux)
+	}
 	server := &http.Server{
 		Addr:              env("BACKEND_ADDR", "127.0.0.1:8080"),
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 3 * time.Second,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       30 * time.Second,

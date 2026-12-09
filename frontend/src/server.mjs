@@ -5,7 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const backend = process.env.BACKEND_URL ?? "http://127.0.0.1:8080";
-const aiDemo = process.env.REHUB_AI_DEMO === "1";
 const routes = { "/api/health": "/health", "/api/probe": "/api/probe" };
 const staticPrefixes = ["/main.js", "/App.js", "/components/", "/views/", "/composables/", "/mock/", "/styles/", "/vendor/"];
 const mime = {
@@ -15,6 +14,7 @@ const mime = {
   ".css": "text/css; charset=utf-8",
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
+  ".webp": "image/webp",
   ".png": "image/png",
   ".ico": "image/x-icon",
 };
@@ -47,49 +47,59 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://localhost");
   const pathname = url.pathname;
 
-  if (aiDemo && pathname === "/api/ai/query" && request.method === "POST") {
-    if (request.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
-      return json(response, 415, { error: "expected_json" });
-    }
+  const demo = process.env.REHUB_AUTH_MODE === "demo";
+  if (request.method === "GET" && pathname === "/app-config") {
+    return json(response, 200, { live: process.env.REHUB_MODE !== "demo", session: !demo });
+  }
+  if (pathname.startsWith("/api/v1/")) {
     try {
+      const reading = ["GET", "HEAD"].includes(request.method);
+      const origin = request.headers.origin;
+      if (!reading && origin &&
+          (origin === "null" || new URL(origin).host !== request.headers.host)) {
+        return json(response, 403, { message: "Запрос с другого сайта отклонён" });
+      }
       const chunks = [];
       let size = 0;
-      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      for await (const chunk of request) {
         size += chunk.length;
-        if (size > 32768) {
-          request.resume();
-          return json(response, 413, { error: "body_too_large" });
-        }
+        if (size > 26 * 1024 * 1024) return json(response, 413, { message: "Файл слишком большой" });
         chunks.push(chunk);
       }
-      const upstream = await fetch(new URL("/ai/query", backend), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: Buffer.concat(chunks),
-        // Keep the proxy open beyond the Go response deadline.
-        signal: AbortSignal.timeout(105_000),
-        redirect: "error",
+      const headers = {};
+      const forwarded = ["content-type", "sec-fetch-site", "cookie"];
+      if (demo) forwarded.push("x-role", "x-user-id");
+      for (const name of forwarded) {
+        if (request.headers[name]) headers[name] = request.headers[name];
+      }
+      const upstream = await fetch(new URL(pathname + url.search, backend), {
+        method: request.method, headers, body: reading ? undefined : Buffer.concat(chunks),
+        signal: AbortSignal.timeout(60000), redirect: "error",
       });
-      return json(response, upstream.status, await upstream.json());
+      const body = Buffer.from(await upstream.arrayBuffer());
+      const replyHeaders = { "Cache-Control": "no-store" };
+      for (const name of ["content-type", "content-disposition"]) {
+        const value = upstream.headers.get(name);
+        if (value) replyHeaders[name] = value;
+      }
+      const cookies = upstream.headers.getSetCookie();
+      if (cookies.length) replyHeaders["Set-Cookie"] = cookies;
+      response.writeHead(upstream.status, replyHeaders);
+      return response.end(body);
     } catch {
-      return json(response, 502, { error: "backend_unavailable" });
+      return json(response, 502, { message: "Сервер данных недоступен" });
     }
   }
-  if (aiDemo && request.method === "GET" && pathname === "/ai-demo") {
-    return sendFile(response, resolve(root, "ai-demo.html"));
-  }
-
-  if (request.method === "GET" && pathname === "/demo-config.js") {
-    response.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-store" });
-    return response.end(`export const aiDemo = ${aiDemo};`);
-  }
-
-  if (request.method === "GET" && pathname === "/health") {
+ if (request.method === "GET" && pathname === "/health") {
     return json(response, 200, { status: "ok", service: "frontend" });
   }
 
   if (request.method === "GET" && pathname === "/") {
     return sendFile(response, resolve(root, "index.html"));
+  }
+
+  if (request.method === "GET" && ["/study", "/study.mjs", "/study-session.mjs"].includes(pathname)) {
+    return sendFile(response, resolve(root, pathname === "/study" ? "study.html" : pathname.slice(1)));
   }
 
   if (request.method === "GET" && pathname === "/pilot") {

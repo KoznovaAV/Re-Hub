@@ -1,15 +1,17 @@
+import { callSummary, eligibleForCall } from "../composables/call-list.mjs";
 import { reactive } from "vue";
 
-export const TODAY = "2026-11-18";
+export let TODAY = "2026-11-18";
+export function setToday(value){TODAY=value;}
 export const LATEST_PERIOD = "2026Q3";
 
-export const periods = [
+export const periods = reactive([
   { code: "2025Q3", label: "III кв. 2025" },
   { code: "2025Q4", label: "IV кв. 2025" },
   { code: "2026Q1", label: "I кв. 2026" },
   { code: "2026Q2", label: "II кв. 2026" },
   { code: "2026Q3", label: "III кв. 2026" },
-];
+]);
 
 export const users = {
   admin: { id: "admin", name: "Администратор", short: "АД", role: "admin" },
@@ -17,17 +19,31 @@ export const users = {
   "operator-b": { id: "operator-b", name: "Оператор Б", short: "Б", role: "operator" },
 };
 
+export function accountDetails(actor) {
+  return store.session
+    ? (store.identity?.id === actor ? store.identity : store.operatorDirectory[actor])
+    : users[actor];
+}
+
 const periodIndex = (code) => periods.findIndex((item) => item.code === code);
 
-export function periodLabel(code) {
-  return periods.find((item) => item.code === code)?.label ?? code;
+export function formatPeriodCode(code) {
+  const quarter = /^(\d{4})Q([1-4])$/.exec(code);
+  if (quarter) return `${["I", "II", "III", "IV"][Number(quarter[2])-1]} кв. ${quarter[1]}`;
+  return /^Y\d{4}$/.test(code) ? `${code.slice(1)} год` : code;
 }
+
+export function periodLabel(code) {
+  return periods.find((item) => item.code === code)?.label ?? formatPeriodCode(code);
+}
+
+const dateFormat = new Intl.DateTimeFormat('ru-RU', {day:'2-digit', month:'2-digit', year:'numeric'});
 
 export function formatDate(value) {
   if (!value) return "—";
   const date = new Date(`${value}T00:00:00`);
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric" }).format(date);
+  return dateFormat.format(date);
 }
 
 export function formatShortDate(value) {
@@ -42,31 +58,26 @@ export function daysBetween(from, to) {
   return Math.max(0, Math.round((a - b) / 86400000));
 }
 
-export function clientMetrics(client) {
-  const history = [...client.history].sort((a, b) => periodIndex(a.period) - periodIndex(b.period));
-  const last = history[history.length - 1] ?? null;
-  const previous = history[history.length - 2] ?? null;
-  const hasLatest = history.some((item) => item.period === LATEST_PERIOD);
-  const missing = client.active !== false && !hasLatest;
-  const inherited = Boolean(last && last.total == null && previous?.total != null);
-  const total = last?.total ?? (inherited ? previous.total : null);
-  const unsent = last?.unsent ?? 0;
-  const transferred = total != null ? Math.max(0, total - unsent) : null;
-  const share = total > 0 ? Math.round((unsent / total) * 100) : null;
-  const transferredPercent = total > 0 ? Math.round((transferred / total) * 100) : null;
-  const delta = previous ? unsent - previous.unsent : null;
-  const overdue = Boolean(client.promise && client.promise < TODAY && unsent > 0);
-  const overdueDays = overdue ? daysBetween(TODAY, client.promise) : 0;
-
-  let dynamics = "Новый";
-  if (missing) dynamics = "Нет наблюдения";
-  else if (client.cycle === "repeat") dynamics = "Повторный";
-  else if (previous) {
-    if (delta < 0) dynamics = "Уменьшается";
-    else if (delta === 0) dynamics = "Не меняется";
-    else dynamics = "Растёт";
-  }
-
+export function clientMetrics(client, selectedPeriod = LATEST_PERIOD) {
+  const history = client.history.filter(item => periodIndex(item.period) <= periodIndex(selectedPeriod)).sort((a,b)=>periodIndex(a.period)-periodIndex(b.period)||String(a.date).localeCompare(String(b.date)));
+  const observations=history.filter(item=>item.period===selectedPeriod);
+  const last=observations.at(-1)??history.at(-1)??null;
+  const previous=observations.filter(item=>item!==last&&item.observed!==false).at(-1)??null;
+  const missing=!observations.length||last?.observed===false||Boolean(store.periodDates?.[selectedPeriod]&&last?.date<store.periodDates[selectedPeriod]);
+  const priorTotal=observations.filter(item=>item!==last&&item.observed!==false&&item.total!=null).at(-1)?.total;
+  const inherited=Boolean(last&&(last.inherited || last.total==null&&priorTotal!=null));
+  const total=last?.total??priorTotal??null;
+  const unsent=last?.unsent??0;
+  const transferred=total!=null?Math.max(0,total-unsent):null;
+  const share=total>0?Math.round(unsent/total*100):null;
+  const transferredPercent=total>0?Math.round(transferred/total*100):null;
+  const delta=previous&&!missing?unsent-previous.unsent:null;
+  const callbackOn=callSummary(client).callbackOn;
+  const overdue=Boolean(callbackOn&&callbackOn<=TODAY);
+  const overdueDays=overdue?daysBetween(TODAY,callbackOn):0;
+  const beforeLast=history.filter(item=>item!==last&&item.observed!==false);
+  const repeated=unsent>0&&beforeLast.some((item,i)=>item.unsent===0&&beforeLast.slice(0,i).some(x=>x.unsent>0));
+  let dynamics=missing?'Нет наблюдения':unsent===0?'Все документы переданы':repeated?'Повторный':!previous?'Новый':delta<0?'Уменьшается':delta>0?'Растёт':'Не меняется';
   return {
     history,
     last,
@@ -82,16 +93,16 @@ export function clientMetrics(client) {
     dynamics,
     overdue,
     overdueDays,
-    needsRepeat: overdue && dynamics !== "Новый",
-    owner: client.owner ? users[client.owner] : null,
-    ownerName: client.owner ? users[client.owner].name : "Свободен",
-    free: !client.owner && client.stage !== "Закрыт" && client.active !== false,
+    needsRepeat: overdue,
+    owner: client.owner ? accountDetails(client.owner) ?? null : null,
+    ownerName: client.owner ? client.ownerName || accountDetails(client.owner)?.name || "Оператор" : "Свободен",
+    free: Boolean(client.pool) && !client.owner && client.stage !== "Закрыт" && client.active !== false && !client.excluded && !client.inactive && eligibleForCall(client,selectedPeriod,store.periodDates?.[selectedPeriod]),
   };
 }
 
 export const archiveGroups = [
   { key: "waiting", label: "Ожидаются" },
-  { key: "overdue", label: "Просрочены" },
+  { key: "overdue", label: "Перезвонить" },
   { key: "received", label: "Получены" },
 ];
 
@@ -114,6 +125,15 @@ export function chartBucket(value, max) {
 }
 
 export const store = reactive({
+  session: false,
+  identity: null,
+  operatorDirectory: {},
+  signedIn: false,
+  live: false,
+ actor: "admin",
+ loading: false,
+ periodDates: {},
+ reportPeriod: LATEST_PERIOD,
   clients: [
     {
       id: "c1",
@@ -236,6 +256,7 @@ export const store = reactive({
       pool: false,
       history: [
         { period: "2026Q2", date: "2026-07-20", total: 100, unsent: 40, observed: true },
+        {period:"2026Q3",date:"2026-10-01",total:100,unsent:40,observed:true},
         { period: "2026Q3", date: "2026-10-20", total: null, unsent: 30, observed: true, note: "В файле только «Не передано»" },
       ],
       events: [

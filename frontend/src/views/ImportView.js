@@ -1,6 +1,10 @@
+import TablePager, { useTablePage } from '../components/TablePager.js';
+import UiIcon from '../components/UiIcon.js';
+import {buildErrorsCsv, buildMissingClientsCsv, missingClients, importErrorCell, importErrorHelp} from "../composables/import-errors.mjs";
+import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { importClients, importSlice, confirmClients, confirmSlice } from "../mock/api.js";
-import { TODAY, formatDate } from "../mock/data.js";
+import { TODAY, formatDate, store, users, accountDetails, periods } from "../mock/data.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
@@ -8,22 +12,72 @@ import UiButton from "../components/UiButton.js";
 import UiStat from "../components/UiStat.js";
 import UiTabs from "../components/UiTabs.js";
 import UiEmpty from "../components/UiEmpty.js";
+import ImportMapping from "./ImportMapping.js";
+import { emptyLayout, mappedImportContext } from "../composables/import-mapping.mjs";
 
 export default defineComponent({
   name: "ImportView",
-  components: { UiCard, UiBadge, UiButton, UiStat, UiTabs, UiEmpty },
+  components: { TablePager, UiIcon, UiCard, UiBadge, UiButton, UiStat, UiTabs, UiEmpty, ImportMapping },
   props: { actor: { type: String, required: true } },
   emits: ["navigate", "open-client"],
   setup(props, { emit }) {
     const tab = ref("clients");
+ const pendingFile=ref(null),snapshotDate=ref(TODAY),contextText=ref(""),live=store.live;
+    const useMapping = ref(false);
+    const layout = ref(emptyLayout());
+    const profileKey = kind => "rehub.import-layout.v1." + kind;
+    function savedLayout(kind) {
+      try {
+        const profile = JSON.parse(localStorage.getItem(profileKey(kind)));
+        if (profile) mappedImportContext(kind, profile);
+        return profile;
+      } catch {
+        return null;
+      }
+    }
+    const saved = ref(savedLayout(tab.value));
+    const settings = computed(() => {
+      try {
+        return { context: useMapping.value ? mappedImportContext(tab.value, layout.value) : contextText.value,
+          date: snapshotDate.value, kind: tab.value };
+      } catch (error) {
+        return { error: error.message };
+      }
+    });
+    function saveLayout() {
+      if (settings.value.error) {
+        pushToast("Проверьте формат", settings.value.error, "error");
+        return;
+      }
+      try {
+        localStorage.setItem(profileKey(tab.value), JSON.stringify(layout.value));
+        saved.value = { ...layout.value };
+        pushToast("Формат сохранён", "Его можно загрузить при следующем импорте.");
+      } catch {
+        pushToast("Формат не сохранён", "Хранилище браузера недоступно.", "error");
+      }
+    }
+    function loadLayout() {
+      if (saved.value) layout.value = { ...saved.value };
+    }
+    const checkedSettings = ref(null);
+    const currentPreview = computed(() => !live || JSON.stringify(checkedSettings.value) === JSON.stringify(settings.value));
     const step = ref("idle");
     const result = ref(null);
+    const fileError = ref("");
+    let fileRequest = 0;
     const doneSummary = ref(null);
     const loading = ref(false);
+    const previewRows = computed(() => result.value?.rows ?? []);
+    const errorRows = computed(() => result.value?.errors ?? []);
+    const unmatched = computed(() => tab.value === "slice" ? missingClients(errorRows.value) : []);
+    const { visible:visibleRows, page:rowPage, pages:rowPages, size } = useTablePage(previewRows,result);
+    const { visible:visibleErrors, page:errorPage, pages:errorPages } = useTablePage(errorRows,result);
     const dragOver = ref(false);
     const fileInput = ref(null);
-    const isAdmin = computed(() => props.actor === "admin");
-    const canConfirm = computed(() => step.value === "preview" && result.value && !result.value.fatal);
+    const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
+    const acceptPartial = ref(false);
+    const canConfirm = computed(() => (!result.value?.errors.length || acceptPartial.value) && step.value === "preview" && result.value && !result.value.fatal && currentPreview.value && (!live || result.value.rows.length > 0) && !loading.value);
 
     const tabs = [
       { value: "clients", label: "Клиенты" },
@@ -34,7 +88,7 @@ export default defineComponent({
       tab.value === "clients"
         ? [
             { kind: "success", title: "Клиенты без ошибок", text: "3 новых, 2 обновления, 0 ошибок" },
-            { kind: "duplicate", title: "Дубль кода КЦР", text: "Загрузка остановится с причиной" },
+            { kind: "duplicate", title: "Дубль кода КЦР", text: "Корректные строки можно принять отдельно" },
           ]
         : [
             { kind: "success", title: "Срез без ошибок", text: "4 строки приняты" },
@@ -45,13 +99,19 @@ export default defineComponent({
     );
 
     function switchTab(value) {
+      if (loading.value || tab.value === value) return;
       tab.value = value;
       reset();
+      useMapping.value = false;
+      layout.value = emptyLayout();
+      saved.value = savedLayout(value);
+      contextText.value = "";
     }
 
     async function run(kind) {
       step.value = "loading";
       result.value = null;
+      acceptPartial.value = false;
       doneSummary.value = null;
       const data = tab.value === "clients" ? await importClients(kind) : await importSlice(kind);
       result.value = data;
@@ -60,6 +120,34 @@ export default defineComponent({
 
     async function onFile(file) {
       if (!file) return;
+      if (live) {
+        const requestId = ++fileRequest;
+        pendingFile.value = file;
+        result.value = null;
+        doneSummary.value = null;
+        fileError.value = "";
+        step.value = "loading";
+        acceptPartial.value = false;
+        checkedSettings.value = null;
+        const config = settings.value;
+        if (config.error) {
+          fileError.value = config.error;
+          step.value = "idle";
+          return;
+        }
+        try {
+          const data = await upload(file, config.kind, { preview:true, date:config.date, context:config.context });
+          if (requestId !== fileRequest) return;
+          result.value = { ...data, fileName:file.name, errors:data.errors ?? [] };
+          checkedSettings.value = config;
+          step.value = "preview";
+        } catch (error) {
+          if (requestId !== fileRequest) return;
+          fileError.value = error.message;
+          step.value = "idle";
+        }
+        return;
+      }
       const name = file.name.toLowerCase();
       let kind = "success";
       if (tab.value === "clients" && name.includes("duplicate")) kind = "duplicate";
@@ -83,7 +171,35 @@ export default defineComponent({
     }
 
     async function confirm() {
+      if (!canConfirm.value) return;
       loading.value = true;
+      if (store.live) {
+        try {
+          const { kind, date, context } = checkedSettings.value;
+          const { data } = await upload(pendingFile.value, kind, {
+            date, context, acceptPartial: acceptPartial.value,
+          });
+          const counters = data.counters;
+          result.value.errors = data.errors ?? [];
+          result.value.importId = data.import_id;
+          doneSummary.value = {
+            created: counters.created, updated: counters.updated,
+            accepted: counters.rows_ok, errors: counters.rows_errors,
+          };
+          step.value = "done";
+          pushToast("Импорт завершён", `Принято строк: ${counters.rows_ok}. Ошибок: ${counters.rows_errors}.`);
+          try {
+            await reloadWorkspace();
+          } catch (error) {
+            pushToast("Данные сохранены. Список не обновился", "Перезагрузите страницу. Повторно загружать файл не нужно.", "warning");
+          }
+        } catch (error) {
+          pushToast("Не удалось подтвердить импорт", error.message, "error");
+        } finally {
+          loading.value = false;
+        }
+        return;
+      }
       const response =
         tab.value === "clients" ? await confirmClients(result.value) : await confirmSlice(result.value);
       loading.value = false;
@@ -101,35 +217,71 @@ export default defineComponent({
     }
 
     function reset() {
+      if (loading.value) return;
+      ++fileRequest;
+      pendingFile.value = null;
+      checkedSettings.value = null;
+      fileError.value = "";
       step.value = "idle";
       result.value = null;
+      acceptPartial.value = false;
       doneSummary.value = null;
       if (fileInput.value) fileInput.value.value = "";
     }
 
-    function downloadErrors() {
+    async function downloadErrors() {
+      const importId = result.value?.importId;
+      if (store.live && importId) {
+        try {
+          const actor = store.actor;
+          const response = await fetch(`/api/v1/imports/${encodeURIComponent(importId)}/errors.csv`, {
+            headers: store.session ? {} : {
+              "X-Role": users[actor]?.role ?? "operator",
+              "X-User-Id": actorIDs[actor],
+            },
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const blob = await response.blob();
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `errors-${importId}.csv`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          pushToast("Список ошибок скачан", "CSV загружен с сервера из БД.");
+          return;
+        } catch (error) {
+          pushToast("Не удалось скачать CSV с сервера", error.message, "error");
+          return;
+        }
+      }
       const errors = result.value?.errors ?? [];
-      const rows = [
-        ["Строка", "Колонка", "Код", "Причина", "Значение"],
-        ...errors.map((error) => [error.row, error.column, error.code, error.message, error.value]),
-      ];
-      const csv = rows
-        .map((row) => row.map((value) => `"${String(value ?? "").replaceAll('"', '""')}"`).join(";"))
-        .join("\r\n");
+      saveCsv(buildErrorsCsv(errors), "errors-" + (result.value?.fileName ?? "import") + ".csv");
+      pushToast("Список ошибок скачан", "CSV с проблемными строками сохранён.");
+    }
+
+    function downloadUnmatched() {
+      saveCsv(buildMissingClientsCsv(unmatched.value), "rehub-unmatched-clients.csv");
+    }
+
+    function saveCsv(csv, filename) {
       const blob = new Blob([`\ufeff${csv}`], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `errors-${result.value?.fileName ?? "import"}.csv`;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
-      pushToast("Список ошибок скачан", "CSV с проблемными строками сохранён.");
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     return {
-      tab,
+      visibleRows, rowPage, rowPages, visibleErrors, errorPage, errorPages, size,
+      fileError, importErrorCell, importErrorHelp, unmatched, downloadUnmatched,
+      tab,live,store,snapshotDate,contextText,useMapping,layout,periods,saved,saveLayout,loadLayout,pendingFile,currentPreview,settings,
       step,
       result,
       doneSummary,
@@ -137,7 +289,7 @@ export default defineComponent({
       dragOver,
       fileInput,
       isAdmin,
-      canConfirm,
+      canConfirm, acceptPartial,
       tabs,
       demos,
       switchTab,
@@ -172,26 +324,44 @@ export default defineComponent({
       </div>
 
       <template v-else>
+       <div v-if="live" class="card section stack">
+        <p>Загрузите XLSX: сначала проверка и предпросмотр, затем сохранение. Ошибочные строки можно скачать.</p>
+        <label v-if="tab==='slice'" class="field">Дата среза<input v-model="snapshotDate" type="date" class="input" /></label>
+        <details><summary>Настройка формата файла</summary>
+          <div class="stack import-mapping">
+            <label class="row"><input v-model="useMapping" type="checkbox"> Указать свой формат Excel</label>
+            <ImportMapping v-if="useMapping" v-model:layout="layout" :kind="tab" :periods="periods" :saved="!!saved" @save="saveLayout" @load="loadLayout" />
+            <details v-else><summary>Настройки JSON</summary><textarea v-model="contextText" class="textarea" aria-label="Настройки JSON"></textarea></details>
+          </div>
+        </details>
+        <div v-if="pendingFile && (step==='idle' || (step==='preview' && !currentPreview))" class="row row--wrap">
+          <span class="small muted">{{ settings.error || 'Проверьте файл с текущими настройками.' }}</span>
+          <UiButton size="sm" :disabled="!!settings.error || loading" @click="onFile(pendingFile)">Перепроверить файл</UiButton>
+        </div>
+       </div>
         <div class="row row--between section">
           <UiTabs :model-value="tab" :tabs="tabs" @update:model-value="switchTab" />
-          <span class="small muted">Шаблон: согласованный XLSX · период определяется по вкладке</span>
+          <span class="small muted">{{ useMapping ? "Свой формат XLSX" : "Стандартный формат XLSX" }}</span>
         </div>
 
         <div class="grid grid--sidebar section">
           <div class="stack stack--lg">
             <UiCard v-if="step === 'idle'" title="Загрузка файла" subtitle="Перетащите файл или выберите на диске">
+              <div v-if="fileError" class="callout callout--danger section" role="alert">
+                <div><strong>Не удалось проверить файл</strong><p>{{fileError}}</p></div>
+              </div>
               <div
                 :class="['dropzone', dragOver ? 'is-over' : '']"
                 @dragover.prevent="dragOver = true"
                 @dragleave.prevent="dragOver = false"
                 @drop.prevent="onDrop"
               >
-                <div class="dropzone__icon">⇪</div>
+                <div class="dropzone__icon"><UiIcon name="import"/></div>
                 <div class="dropzone__title">Перетащите XLSX сюда</div>
-                <div class="dropzone__text">Файл не отправляется на сервер: это демо на mock-данных. Для сценария ошибки выберите демо-файл ниже.</div>
+                <div class="dropzone__text">{{ live ? "Файл будет проверен перед сохранением." : "Демонстрация на подготовленных данных. Изменения сбрасываются при перезагрузке." }}</div>
                 <div class="row dropzone__actions">
                   <UiButton variant="primary" @click="pickFile">Выбрать файл</UiButton>
-                  <input ref="fileInput" class="sr-only" type="file" accept=".xlsx,.xls" @change="onFile($event.target.files[0])" />
+                  <input ref="fileInput" class="sr-only" type="file" accept=".xlsx" @change="onFile($event.target.files[0])" />
                 </div>
               </div>
             </UiCard>
@@ -209,16 +379,17 @@ export default defineComponent({
               <div class="callout callout--danger">
                 <div class="callout__icon">!</div>
                 <div>
-                  <div class="callout__title">{{ result.errors[0]?.message }}</div>
+                  <div class="callout__title">{{ result.errors.length ? importErrorHelp(result.errors[0]) : 'Файл не прошёл проверку' }}</div>
                   <div>Исправьте файл и загрузите его снова. Частичное применение для этой ошибки запрещено.</div>
                 </div>
               </div>
               <div class="stack stack--sm section">
-                <div v-for="error in result.errors" :key="error.row" class="row row--between">
-                  <span>Строка {{ error.row }}, колонка {{ error.column }}</span>
+                <div v-for="(error,index) in visibleErrors" :key="index" class="row row--between">
+                  <span>{{ error.sheet || '—' }} · {{ importErrorCell(error) }}</span>
                   <UiBadge tone="danger">{{ error.code }}</UiBadge>
                 </div>
               </div>
+              <TablePager v-model:page="errorPage" :pages="errorPages" :total="result.errors.length" :size="size"/>
               <template #footer>
                 <UiButton variant="secondary" @click="reset">Выбрать другой файл</UiButton>
                 <UiButton variant="primary" @click="downloadErrors">Скачать проблемные строки</UiButton>
@@ -241,6 +412,14 @@ export default defineComponent({
                 </div>
               </div>
 
+              <div v-if="unmatched.length" class="callout callout--warning section">
+                <div class="stack">
+                  <strong>ID без пары в справочнике: {{ unmatched.length }}</strong>
+                  <p>Передайте список поставщику для сверки. Дополните справочник подтверждёнными ID и снова проверьте срез с той же датой.</p>
+                  <div class="row"><UiButton size="sm" @click="downloadUnmatched">Скачать список для сверки</UiButton></div>
+                </div>
+              </div>
+
               <div v-if="result.missingClient" class="callout callout--warning section">
                 <div class="callout__icon">!</div>
                 <div><strong>{{ result.missingClient.name }}</strong> отсутствует в новом срезе. После подтверждения клиент не удалится, а получит пометку «нет в последнем срезе».</div>
@@ -251,7 +430,8 @@ export default defineComponent({
                   <thead>
                     <tr>
                       <th>Строка</th>
-                      <th>Код КЦР</th>
+                      <th>ID клиента</th>
+                      <th v-if="tab === 'slice'">Период</th>
                       <th>Клиент</th>
                       <th>Всего</th>
                       <th>Не передано</th>
@@ -259,9 +439,10 @@ export default defineComponent({
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="row in result.rows" :key="row.row">
+                    <tr v-for="(row,index) in visibleRows" :key="index">
                       <td class="mono">{{ row.row }}</td>
                       <td class="mono">{{ row.externalId }}</td>
+                      <td v-if="tab === 'slice'">{{ row.period ?? '—' }}</td>
                       <td>
                         <div class="table__primary">{{ row.name }}</div>
                         <div v-if="row.inheritedTotal" class="table__secondary">Всего унаследовано: {{ row.inheritedTotal }}</div>
@@ -278,6 +459,8 @@ export default defineComponent({
                 </table>
               </div>
 
+              <TablePager v-model:page="rowPage" :pages="rowPages" :total="result.rows?.length ?? 0" :size="size"/>
+              <label v-if="result.errors.length" class="row section"><input v-model="acceptPartial" type="checkbox" /> Принимаю только корректные строки; ошибочные будут пропущены</label>
               <div v-if="result.errors.length" class="section">
                 <div class="section__header">
                   <div class="section__title"><h2>Ошибки</h2><span class="section__count">{{ result.errors.length }}</span></div>
@@ -285,26 +468,29 @@ export default defineComponent({
                 </div>
                 <div class="table-wrap">
                   <table class="table">
-                    <thead><tr><th>Строка</th><th>Колонка</th><th>Код</th><th>Причина</th></tr></thead>
+                    <thead><tr><th>Лист</th><th>Ячейка</th><th>ID клиента</th><th>Код</th><th>Что исправить в Excel</th></tr></thead>
                     <tbody>
-                      <tr v-for="error in result.errors" :key="error.row + error.code">
-                        <td class="mono">{{ error.row }}</td>
-                        <td>{{ error.column }}</td>
+                      <tr v-for="(error,index) in visibleErrors" :key="index">
+                        <td>{{ error.sheet || '—' }}</td>
+                        <td class="mono">{{ importErrorCell(error) }}</td>
+                        <td>{{ error.external_id || '—' }}</td>
                         <td><UiBadge tone="danger">{{ error.code }}</UiBadge></td>
-                        <td>{{ error.message }}</td>
+                        <td>{{ importErrorHelp(error) }}</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
               </div>
 
+              <TablePager v-model:page="errorPage" :pages="errorPages" :total="result.errors.length" :size="size"/>
               <template #footer>
                 <UiButton variant="secondary" @click="reset">Отменить</UiButton>
                 <UiButton variant="primary" :loading="loading" :disabled="!canConfirm" @click="confirm">Подтвердить импорт</UiButton>
               </template>
             </UiCard>
 
-            <UiCard v-if="step === 'done'" title="Импорт завершён" subtitle="Изменения применены к демо-базе">
+            <UiCard v-if="step === 'done'" title="Импорт завершён" :subtitle="live ? 'Данные сохранены' : 'Изменения применены к демо-базе'">
+ <UiButton v-if="result?.errors?.length" variant="secondary" @click="downloadErrors">Скачать проблемные строки</UiButton>
               <div class="callout callout--accent section">
                 <div class="callout__icon">✓</div>
                 <div>
@@ -313,7 +499,8 @@ export default defineComponent({
                   <div v-else>Принято строк: {{ doneSummary.accepted }}, ошибок: {{ doneSummary.errors }}. Данные доступны в карточках клиентов.</div>
                 </div>
               </div>
-              <div class="row">
+              <div class="row row--wrap">
+                <UiButton v-if="unmatched.length" @click="downloadUnmatched">Скачать список для сверки</UiButton>
                 <UiButton variant="primary" @click="reset">Загрузить ещё</UiButton>
                 <UiButton variant="secondary" @click="$emit('navigate', 'clients')">Перейти к клиентам</UiButton>
               </div>
@@ -321,7 +508,7 @@ export default defineComponent({
           </div>
 
           <div class="stack stack--lg">
-            <UiCard title="Демо-сценарии" subtitle="Нажмите, чтобы воспроизвести сценарий из ТЗ">
+            <UiCard v-if="!live" title="Демо-сценарии" subtitle="Нажмите, чтобы воспроизвести сценарий из ТЗ">
               <div class="demo-list">
                 <button v-for="demo in demos" :key="demo.kind" type="button" class="demo-item" @click="run(demo.kind)">
                   <span>
@@ -335,9 +522,9 @@ export default defineComponent({
 
             <UiCard title="Правила импорта" soft>
               <div class="stack stack--sm small">
-                <div class="row row--top"><span class="badge badge--danger">1</span><span>Дубль кода КЦР в одном файле останавливает загрузку.</span></div>
+                <div class="row row--top"><span class="badge badge--danger">1</span><span>Дубли считаются ошибками. В срезе отклоняются все повторы одного клиента за один период.</span></div>
                 <div class="row row--top"><span class="badge badge--warning">2</span><span>Неизвестный код — ошибка строки, валидные строки можно принять.</span></div>
-                <div class="row row--top"><span class="badge badge--warning">3</span><span>#N/A отклоняется; поведение требует уточнения в ТЗ.</span></div>
+                <div class="row row--top"><span class="badge badge--warning">3</span><span>Строки с #N/A отклоняются. Проверьте указанные ячейки в исходном Excel.</span></div>
                 <div class="row row--top"><span class="badge badge--accent">4</span><span>Без поля «Всего» значение наследуется из прошлого среза.</span></div>
                 <div class="row row--top"><span class="badge badge--success">5</span><span>Клиент, которого нет в срезе, не удаляется.</span></div>
               </div>

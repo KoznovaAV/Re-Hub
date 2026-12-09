@@ -44,6 +44,35 @@
     "supersedes_snapshot_id": {
       "type": "string",
       "format": "uuid"
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sheet",
+        "header_row",
+        "columns"
+      ],
+      "properties": {
+        "sheet": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 31
+        },
+        "header_row": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "columns": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,2}$"
+          }
+        }
+      }
     }
   },
   "required": [
@@ -102,6 +131,30 @@
                 "supersedes_snapshot_id"
               ]
             }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "mapping_profile": {
+            "const": "explicit_columns_v1"
+          }
+        },
+        "required": [
+          "mapping_profile"
+        ]
+      },
+      "then": {
+        "required": [
+          "layout"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "layout"
           ]
         }
       }

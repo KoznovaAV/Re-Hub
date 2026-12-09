@@ -20,6 +20,8 @@ type Record struct {
 }
 
 type Client struct {
+	InPool         bool       `json:"in_pool"`
+	JoinedOn       *time.Time `json:"joined_on,omitempty"`
 	ID             string     `json:"id"`
 	ExternalID     string     `json:"external_id"`
 	Name           string     `json:"name"`
@@ -34,6 +36,7 @@ type Client struct {
 	Tags           []string   `json:"tags"`
 	PromisedAt     *time.Time `json:"promised_at,omitempty"`
 	LastContactAt  *time.Time `json:"last_contact_at,omitempty"`
+	ContactDetails string     `json:"contact_details,omitempty"`
 	ContactName    string     `json:"contact_name,omitempty"`
 	ContactPhone   string     `json:"contact_phone,omitempty"`
 	ContactEmail   string     `json:"contact_email,omitempty"`
@@ -44,54 +47,71 @@ type Client struct {
 }
 
 type Event struct {
-	ID         string     `json:"id"`
-	ClientID   string     `json:"client_id"`
-	Type       string     `json:"event_type"`
-	Date       time.Time  `json:"event_date"`
-	Result     string     `json:"result,omitempty"`
-	PromisedAt *time.Time `json:"promised_at,omitempty"`
-	Comment    string     `json:"comment,omitempty"`
-	AuthorID   string     `json:"author_id,omitempty"`
-	AuthorName string     `json:"author_name,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	CycleSliceDate *time.Time `json:"cycle_slice_date,omitempty"`
+	PromiseLabel   string     `json:"promise_label,omitempty"`
+	CallbackOn     *time.Time `json:"callback_on,omitempty"`
+	PeriodCode     string     `json:"period_code,omitempty"`
+	ID             string     `json:"id"`
+	ClientID       string     `json:"client_id"`
+	Type           string     `json:"event_type"`
+	Date           time.Time  `json:"event_date"`
+	Result         string     `json:"result,omitempty"`
+	PromisedAt     *time.Time `json:"promised_at,omitempty"`
+	Comment        string     `json:"comment,omitempty"`
+	AuthorID       string     `json:"author_id,omitempty"`
+	AuthorName     string     `json:"author_name,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type ListFilters struct {
-	ExternalID string
-	INN        string
-	Stage      string
-	Assigned   string
-	UserID     string
-	Tag        string
-	Contacted  string
-	MinShare   *float64
-	Excluded   *bool
-	Inactive   *bool
-	Limit      int
-	Offset     int
-	Sort       string
-	Desc       bool
+	ExternalIDs []string
+	WorkOnly    bool
+	PoolOnly    bool
+	PeriodCode  string
+	MinUnsent   int
+	MaxUnsent   *int
+	CallList    bool
+	ExternalID  string
+	INN         string
+	Stage       string
+	Assigned    string
+	UserID      string
+	Tag         string
+	Contacted   string
+	MinShare    *float64
+	Excluded    *bool
+	Inactive    *bool
+	Limit       int
+	Offset      int
+	Sort        string
+	Desc        bool
 }
 
 type NewClientData struct {
-	ExternalID string
-	Name       string
-	Tags       []string
-	Excluded   bool
-	Active     *bool
-	SourceRow  int
+	ContactDetails *string
+	ExternalID     string
+	Name           string
+	Tags           []string
+	Excluded       *bool
+	Active         *bool
+	SourceRow      int
+	SourceSheet    string
+	SourceColumn   string
 }
 
 type ParsedRow struct {
-	ExternalID string
-	PeriodCode string
-	TotalDocs  *int
-	NotSent    int
-	Sheet      string
-	Row        int
+	KeyColumn, TotalColumn, UnsentColumn string
+	TotalSourceID                        string
+	ExternalID                           string
+	PeriodCode                           string
+	TotalDocs                            *int
+	NotSent                              int
+	Sheet                                string
+	Row                                  int
 }
 
 type ParsedError struct {
+	Sheet      string `json:"sheet,omitempty"`
 	Scope      string `json:"scope"`
 	Row        *int   `json:"row,omitempty"`
 	Column     string `json:"column,omitempty"`

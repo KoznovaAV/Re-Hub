@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,12 @@ import (
 )
 
 const maxUploadBytes = 25 << 20
+
+var importIDRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+func validImportID(id string) bool {
+	return importIDRE.MatchString(strings.TrimSpace(id))
+}
 
 func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 	if !s.ready(w) {
@@ -44,15 +51,25 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.parser.Parse(r.Context(), path, context)
 	if err != nil {
-		log.Printf("parse clients: %v", err)
-		writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
+		writeImportParseError(w, err)
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
+		if fileError.Code == "UNEXPECTED_SHEETS" {
+			writeError(w, 422, "INVALID_FILE", "Во вкладке «Клиенты» нужен справочник с листом «Все КЦР». Для выгрузки остатков выберите вкладку «Срез».")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_FILE", fileError.Message)
 		return
 	}
 
+	layout, _ := context["layout"].(map[string]any)
+	columns, _ := layout["columns"].(map[string]any)
+	keyField := "anonymous_id"
+	if result.KeyMode == "kcr" {
+		keyField = "kcr_code"
+	}
+	keyColumn, _ := columns[keyField].(string)
 	rows := make([]store.NewClientData, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		var data parser.ClientData
@@ -60,15 +77,48 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		rows = append(rows, store.NewClientData{
-			ExternalID: data.ExternalID,
-			Name:       data.Name,
-			Tags:       data.Tags,
-			Excluded:   data.Excluded != nil && *data.Excluded,
-			Active:     data.Active,
-			SourceRow:  row.Source.Row,
+			ExternalID:     data.ExternalID,
+			Name:           data.Name,
+			ContactDetails: data.ContactDetails,
+			Tags:           data.Tags,
+			Excluded:       data.Excluded,
+			Active:         data.Active,
+			SourceRow:      row.Source.Row,
+			SourceSheet:    row.Source.Sheet,
+			SourceColumn: func() string {
+				if row.Source.Column != nil {
+					return *row.Source.Column
+				}
+				return keyColumn
+			}(),
 		})
 	}
-	errorsList := convertParserErrors(result.Errors)
+	validRows, domainErrors := store.ValidateClientRows(rows)
+	rows = validRows
+	errorsList := append(convertParserErrors(result.Errors), domainErrors...)
+	if r.URL.Query().Get("preview") == "true" {
+		out := []map[string]any{}
+		created, updated := 0, 0
+		for _, row := range rows {
+			var exists bool
+			s.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM clients WHERE external_id=$1)", row.ExternalID).Scan(&exists)
+			action := "create"
+			if exists {
+				action = "update"
+				updated++
+			} else {
+				created++
+			}
+			out = append(out, map[string]any{"row": row.SourceRow, "externalId": row.ExternalID, "name": row.Name, "action": action})
+		}
+		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"created": created, "updated": updated, "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false})
+		return
+	}
+	if len(errorsList) > 0 && r.FormValue("accept_partial") != "true" {
+		writeError(w, 422, "PARTIAL_IMPORT_REQUIRES_CONSENT", "Confirm importing valid rows separately")
+		return
+	}
+
 	keyMode, _ := context["key_mode"].(string)
 	importResult, err := s.store.SaveClients(r.Context(), name, actorID(r), keyMode, result.NonemptyRowCount, rows, errorsList)
 	if err != nil {
@@ -105,15 +155,23 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.parser.Parse(r.Context(), path, context)
 	if err != nil {
-		log.Printf("parse snapshot: %v", err)
-		writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
+		writeImportParseError(w, err)
 		return
 	}
 	if fileError := firstFileError(result); fileError != nil {
+		if fileError.Code == "PERIOD_SCOPE_MISMATCH" {
+			writeError(w, 422, "INVALID_FILE", "Листы файла не соответствуют периодам среза. Для справочника «Все КЦР» выберите вкладку «Клиенты».")
+			return
+		}
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_FILE", fileError.Message)
 		return
 	}
 
+	layout, _ := context["layout"].(map[string]any)
+	columns, _ := layout["columns"].(map[string]any)
+	keyColumn, _ := columns["external_id"].(string)
+	totalColumn, _ := columns["total_docs"].(string)
+	unsentColumn, _ := columns["unsent_docs"].(string)
 	rows := make([]store.ParsedRow, 0, len(result.Rows))
 	for _, row := range result.Rows {
 		var data parser.SnapshotData
@@ -121,6 +179,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		rows = append(rows, store.ParsedRow{
+			KeyColumn: keyColumn, TotalColumn: totalColumn, UnsentColumn: unsentColumn,
 			ExternalID: data.ExternalID,
 			PeriodCode: data.PeriodCode,
 			TotalDocs:  data.TotalDocs,
@@ -130,7 +189,31 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	scope := stringSlice(context["period_scope"])
-	importResult, err := s.store.SaveSnapshot(r.Context(), name, scope, snapshotDate, actorID(r), result.NonemptyRowCount, rows, convertParserErrors(result.Errors))
+	validRows, domainErrors, err := s.store.ValidateSnapshot(r.Context(), scope, snapshotDate, rows)
+	if err != nil {
+		writeError(w, 500, "DB_ERROR", "Could not validate snapshot")
+		return
+	}
+	errorsList := append(convertParserErrors(result.Errors), domainErrors...)
+	if r.URL.Query().Get("preview") == "true" {
+		out := []map[string]any{}
+		for _, row := range validRows {
+			out = append(out, map[string]any{"row": row.Row, "period": row.PeriodCode, "externalId": row.ExternalID, "total": row.TotalDocs, "unsent": row.NotSent, "inherited": row.TotalSourceID != "", "inheritedTotal": func() *int {
+				if row.TotalSourceID != "" {
+					return row.TotalDocs
+				}
+				return nil
+			}(), "status": "update"})
+		}
+		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"accepted": len(validRows), "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false})
+		return
+	}
+	if len(errorsList) > 0 && r.FormValue("accept_partial") != "true" {
+		writeError(w, 422, "PARTIAL_IMPORT_REQUIRES_CONSENT", "Confirm importing valid rows separately")
+		return
+	}
+	profile, _ := context["mapping_profile"].(string)
+	importResult, err := s.store.SaveSnapshot(r.Context(), name, profile, scope, snapshotDate, actorID(r), result.NonemptyRowCount, validRows, errorsList)
 	if err != nil {
 		log.Printf("save snapshot: %v", err)
 		writeError(w, http.StatusInternalServerError, "IMPORT_ERROR", "Could not save snapshot")
@@ -247,6 +330,9 @@ func snapshotContext(r *http.Request) (map[string]any, time.Time, error) {
 		}
 	}
 	if len(scope) == 0 {
+		if context["mapping_profile"] == "explicit_columns_v1" {
+			return nil, time.Time{}, fmt.Errorf("Укажите период для выбранного листа.")
+		}
 		scope = []string{"Y2025", "2026Q1", "2026Q2", "2026Q3"}
 	}
 	context["period_scope"] = scope
@@ -264,9 +350,19 @@ func firstFileError(result *parser.Result) *parser.Error {
 
 func convertParserErrors(items []parser.Error) []store.ParsedError {
 	result := make([]store.ParsedError, 0, len(items))
+	dropped := 0
 	for _, item := range items {
-		parsed := store.ParsedError{Scope: item.Scope, Code: item.Code, Message: item.Message}
+		message := strings.TrimSpace(item.Message)
+		if message == "" {
+			message = item.Code
+		}
+		if strings.TrimSpace(item.Code) == "" {
+			dropped++
+			continue
+		}
+		parsed := store.ParsedError{Scope: item.Scope, Code: item.Code, Message: message}
 		if item.Source != nil {
+			parsed.Sheet = item.Source.Sheet
 			row := item.Source.Row
 			parsed.Row = &row
 			if item.Source.Column != nil {
@@ -282,9 +378,54 @@ func convertParserErrors(items []parser.Error) []store.ParsedError {
 		if item.KeyHint.PeriodCode != nil {
 			parsed.PeriodCode = *item.KeyHint.PeriodCode
 		}
+		// Production path keeps only CSV-complete errors for downstream download/storage.
+		if !CompleteForCSV(parsed) {
+			dropped++
+			continue
+		}
 		result = append(result, parsed)
 	}
+	if dropped > 0 {
+		log.Printf("convertParserErrors: dropped %d incomplete error(s)", dropped)
+	}
 	return result
+}
+
+func (s *Server) downloadImportErrorsCSV(w http.ResponseWriter, r *http.Request) {
+	importID := strings.TrimSpace(r.PathValue("id"))
+	if !validImportID(importID) {
+		writeError(w, http.StatusBadRequest, "INVALID_IMPORT_ID", "import id must be a UUID")
+		return
+	}
+	if !isAdmin(r) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "Only an administrator can download import errors")
+		return
+	}
+	if !s.ready(w) {
+		return
+	}
+	exists, err := s.store.ImportExists(r.Context(), importID)
+	if err != nil {
+		log.Printf("import exists: %v", err)
+		writeError(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read import")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "IMPORT_NOT_FOUND", "Import was not found")
+		return
+	}
+	items, err := s.store.ListImportErrors(r.Context(), importID)
+	if err != nil {
+		log.Printf("list import errors: %v", err)
+		writeError(w, http.StatusInternalServerError, "DB_ERROR", "Failed to read import errors")
+		return
+	}
+	body := ErrorsCSV(items)
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="errors-%s.csv"`, importID))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, body)
 }
 
 func stringSlice(value any) []string {
@@ -318,4 +459,14 @@ func writeImportResult(w http.ResponseWriter, result *store.ImportResult) {
 			"errors":       result.Errors,
 		},
 	})
+}
+
+func writeImportParseError(w http.ResponseWriter, err error) {
+	var invalid *parser.InvalidInput
+	if errors.As(err, &invalid) {
+		writeError(w, 422, "INVALID_CONTEXT", invalid.Message)
+		return
+	}
+	log.Printf("parse import: %v", err)
+	writeError(w, http.StatusBadGateway, "PARSER_ERROR", "Parser service failed")
 }
