@@ -49,7 +49,7 @@ export default {
     return { template, letterTemplates, subject, body, feedback, subjectField, bodyField, copy, periodLabel };
   },
   template: `
-    <UiModal :open="open" title="Сформировать письмо" :subtitle="client.name + ' · ' + periodLabel(period)" @close="!busy && $emit('close')">
+    <UiModal :open="open" size="lg" title="Сформировать письмо" :subtitle="client.name + ' · ' + periodLabel(period)" @close="!busy && $emit('close')">
       <div class="stack letter-form">
         <UiSelect v-model="template" :options="letterTemplates" label="Шаблон" />
         <p class="small muted">Скопируйте тему и текст, затем отправьте письмо через рабочую почту.</p>
@@ -61,7 +61,7 @@ export default {
         <div class="letter-field">
           <label for="letter-body" class="field__label">Текст письма</label>
           <UiButton size="sm" :disabled="!body.trim()" @click="copy(bodyField, 'Текст')">Копировать текст</UiButton>
-          <textarea id="letter-body" ref="bodyField" v-model="body" class="textarea" rows="7"></textarea>
+          <textarea id="letter-body" ref="bodyField" v-model="body" class="textarea" rows="12"></textarea>
         </div>
         <p class="small muted letter-feedback" role="status">{{ feedback }}</p>
       </div>
