@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -119,6 +120,10 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(rows) == 0 {
+		writeError(w, 422, "NO_VALID_ROWS", "В файле нет строк, которые можно сохранить.")
+		return
+	}
 	keyMode, _ := context["key_mode"].(string)
 	importResult, err := s.store.SaveClients(r.Context(), name, actorID(r), keyMode, result.NonemptyRowCount, rows, errorsList)
 	if err != nil {
@@ -189,13 +194,24 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	scope := stringSlice(context["period_scope"])
-	validRows, domainErrors, err := s.store.ValidateSnapshot(r.Context(), scope, snapshotDate, rows)
-	if err != nil {
-		writeError(w, 500, "DB_ERROR", "Could not validate snapshot")
-		return
+	preview := r.URL.Query().Get("preview") == "true"
+	token := r.FormValue("preview_token")
+	var fingerprint string
+	if preview || token != "" {
+		fingerprint, err = snapshotFingerprint(path, name, actorID(r), context)
+		if err != nil {
+			writeError(w, 500, "UPLOAD_ERROR", "Could not read uploaded snapshot")
+			return
+		}
 	}
-	errorsList := append(convertParserErrors(result.Errors), domainErrors...)
-	if r.URL.Query().Get("preview") == "true" {
+	parserErrors := convertParserErrors(result.Errors)
+	if preview {
+		validRows, domainErrors, token, err := s.store.PreviewSnapshot(r.Context(), scope, snapshotDate, rows, parserErrors, fingerprint)
+		if err != nil {
+			writeError(w, 500, "DB_ERROR", "Could not validate snapshot")
+			return
+		}
+		errorsList := append(parserErrors, domainErrors...)
 		out := []map[string]any{}
 		for _, row := range validRows {
 			out = append(out, map[string]any{"row": row.Row, "period": row.PeriodCode, "externalId": row.ExternalID, "total": row.TotalDocs, "unsent": row.NotSent, "inherited": row.TotalSourceID != "", "inheritedTotal": func() *int {
@@ -205,21 +221,42 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}(), "status": "update"})
 		}
-		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"accepted": len(validRows), "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false})
-		return
-	}
-	if len(errorsList) > 0 && r.FormValue("accept_partial") != "true" {
-		writeError(w, 422, "PARTIAL_IMPORT_REQUIRES_CONSENT", "Confirm importing valid rows separately")
+		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"accepted": len(validRows), "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false, "preview_token": token})
 		return
 	}
 	profile, _ := context["mapping_profile"].(string)
-	importResult, err := s.store.SaveSnapshot(r.Context(), name, profile, scope, snapshotDate, actorID(r), result.NonemptyRowCount, validRows, errorsList)
-	if err != nil {
+	importResult, err := s.store.CommitSnapshot(r.Context(), name, profile, scope, snapshotDate, actorID(r), result.NonemptyRowCount, rows, parserErrors, store.SnapshotCommit{
+		Token: token, Fingerprint: fingerprint, AcceptPartial: r.FormValue("accept_partial") == "true",
+	})
+	switch {
+	case errors.Is(err, store.ErrStalePreview):
+		writeError(w, 409, "PREVIEW_STALE", "Данные изменились. Проверьте файл ещё раз.")
+	case errors.Is(err, store.ErrEmptyImport):
+		writeError(w, 422, "NO_VALID_ROWS", "В файле нет строк, которые можно сохранить.")
+	case errors.Is(err, store.ErrPartialImport):
+		writeError(w, 422, "PARTIAL_IMPORT_REQUIRES_CONSENT", "Confirm importing valid rows separately")
+	case err != nil:
 		log.Printf("save snapshot: %v", err)
 		writeError(w, http.StatusInternalServerError, "IMPORT_ERROR", "Could not save snapshot")
-		return
+	default:
+		writeImportResult(w, importResult)
 	}
-	writeImportResult(w, importResult)
+}
+
+func snapshotFingerprint(path, name, userID string, settings map[string]any) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if err := json.NewEncoder(hash).Encode([]any{name, userID, settings}); err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }
 
 func receiveUpload(w http.ResponseWriter, r *http.Request) (string, string, func(), error) {
