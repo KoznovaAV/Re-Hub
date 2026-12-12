@@ -29,8 +29,10 @@ export default {
           <select class="select" :value="layout.period" @change="update('period', $event.target.value)">
             <option value="">Выберите период</option>
             <option v-for="period in periods" :key="period.code" :value="period.code">{{ period.label }}</option>
+          <option value="new">Новый период</option>
           </select>
         </label>
+        <label v-if="snapshot && layout.period === 'new'" class="field"><span class="field__label">Код нового периода *</span><input class="input" :value="layout.newPeriod" placeholder="2026Q4 или Y2027" maxlength="6" @input="update('newPeriod', $event.target.value)"></label>
       </div>
       <p class="small muted">Укажите буквы колонок Excel, например A или AA.<template v-if="snapshot"> Для первого среза клиента укажите «Всего документов».</template></p>
       <div class="grid grid--3">

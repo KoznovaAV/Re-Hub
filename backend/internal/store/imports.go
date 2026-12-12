@@ -82,8 +82,17 @@ func (s *Store) CommitSnapshot(ctx context.Context, fileName, sourceProfile stri
 		}
 		periodID, ok := periodIDs[row.PeriodCode]
 		if !ok {
-			importErrors = append(importErrors, rowError(row, "PERIOD_UNKNOWN", fmt.Sprintf("period %s is not configured", row.PeriodCode)))
-			continue
+			year, quarter, valid := calendarPeriod(row.PeriodCode)
+			if !valid {
+				return nil, fmt.Errorf("invalid validated period %s", row.PeriodCode)
+			}
+			err := tx.QueryRow(ctx, `
+				INSERT INTO report_periods (year, quarter, label) VALUES ($1, $2, $3)
+				RETURNING id::text`, year, quarter, row.PeriodCode).Scan(&periodID)
+			if err != nil {
+				return nil, fmt.Errorf("create period %s: %w", row.PeriodCode, err)
+			}
+			periodIDs[row.PeriodCode] = periodID
 		}
 
 		sliceID := sliceIDs[row.PeriodCode]

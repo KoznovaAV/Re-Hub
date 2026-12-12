@@ -1,6 +1,6 @@
 export const emptyLayout = () => ({
   sheet: '', headerRow: 1, keyMode: 'anonymous', externalId: '',
-  name: '', contact: '', tags: '', excluded: '', inactive: '', total: '', unsent: '', period: '',
+  name: '', contact: '', tags: '', excluded: '', inactive: '', total: '', unsent: '', period: '', newPeriod: '',
 });
 
 export function mappedImportContext(kind, layout) {
@@ -17,7 +17,9 @@ export function mappedImportContext(kind, layout) {
   if (!Number.isInteger(header) || header < 1 || header > 100) throw new Error('Строка заголовков должна быть от 1 до 100.');
   if (!['anonymous', 'kcr'].includes(keyMode)) throw new Error('Выберите тип идентификатора.');
   if (!layout.externalId.trim() || (snapshot && !layout.unsent.trim())) throw new Error('Укажите колонки ID и количества непереданных документов.');
-  if (snapshot && !layout.period) throw new Error('Выберите отчётный период.');
+  const period = layout.period === 'new' ? String(layout.newPeriod ?? '').trim().toUpperCase() : layout.period;
+  if (snapshot && layout.period === 'new' && !/^(?:Y[1-9]\d{3}|[1-9]\d{3}Q[1-4])$/.test(period)) throw new Error('Укажите код нового периода: 2026Q4 или Y2027.');
+  if (snapshot && !period) throw new Error('Выберите отчётный период.');
   for (const [field, value] of Object.entries(columns)) {
     if (!value) {
       delete columns[field];
@@ -30,6 +32,6 @@ export function mappedImportContext(kind, layout) {
   return JSON.stringify({
     mapping_profile: 'explicit_columns_v1', key_mode: keyMode,
     layout: { sheet, header_row: header, columns },
-    ...(snapshot ? { period_scope: [layout.period] } : {}),
+    ...(snapshot ? { period_scope: [period] } : {}),
   });
 }

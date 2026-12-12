@@ -30,12 +30,28 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 
+# Titles retained for the historical fixture generator.
 PERIODS = {
     "весь 2025 год": "Y2025",
     "1 кв 2026": "2026Q1",
     "2 кв 2026": "2026Q2",
     "3 кв 2026": "2026Q3",
 }
+PERIOD_CODE = re.compile(r"(?:Y[1-9][0-9]{3}|[1-9][0-9]{3}Q[1-4])")
+
+
+def sheet_period(title):
+    title = normalized(title)
+    annual = re.fullmatch(r"(?:весь )?([1-9][0-9]{3})(?: год)?", title)
+    if annual:
+        return "Y" + annual[1]
+    quarter = re.fullmatch(r"(i{1,3}|iv|[1-4]) кв\.? ([1-9][0-9]{3})", title)
+    if quarter:
+        number = {"i": "1", "ii": "2", "iii": "3", "iv": "4"}.get(quarter[1], quarter[1])
+        return quarter[2] + "Q" + number
+    return None
+
+
 PROFILE = "customer_october_tabs_v1"
 ANONYMOUS = re.compile(r"[A-Z]{3}[0-9]{5}")
 NUMBER = re.compile(r"(?:[0-9]+|[0-9]{1,3}(?:[ \u00a0\u202f][0-9]{3})+)")
@@ -125,10 +141,10 @@ def validate_context(context):
     if context["key_mode"] not in modes or context["coverage"] not in ("unknown", "full_declared"):
         raise ValueError("Invalid key mode or coverage")
     scope = context["period_scope"]
-    if (not isinstance(scope, list) or not scope
+    if (not isinstance(scope, list)
             or any(not isinstance(code, str) or not re.fullmatch(r"[A-Z0-9_]{1,40}", code) for code in scope)
             or len(set(scope)) != len(scope)
-            or (len(scope) != 1 if custom else any(code not in PERIODS.values() for code in scope))):
+            or (len(scope) != 1 if custom else any(not PERIOD_CODE.fullmatch(code) for code in scope))):
         raise ValueError("Invalid period scope for the selected profile")
     day = context["snapshot_date"]
     if not isinstance(day, str):
@@ -185,8 +201,9 @@ def parse_file(file_path, context, max_rows=None):
         else:
             if book.sheetnames == ["1-3 кв 25"]:
                 return file_error("LEGACY_DEBT_WORKBOOK", "Лист «1-3 кв 25» содержит исторические статусы и проценты долга. Используйте последнюю выгрузку КЦР и срез от 20 октября.")
-            actual = [PERIODS.get(sheet) for sheet in book.sheetnames]
-            if None in actual or set(actual) != set(context["period_scope"]):
+            actual = [sheet_period(sheet) for sheet in book.sheetnames]
+            scope = context["period_scope"]
+            if None in actual or len(set(actual)) != len(actual) or (scope and set(actual) != set(scope)):
                 return file_error("PERIOD_SCOPE_MISMATCH", "Tabs must match the explicit period scope")
             expected_headers = {
                 1: "уникальны обезличинный идентификатор",
@@ -196,12 +213,12 @@ def parse_file(file_path, context, max_rows=None):
             for sheet in book:
                 header = next(sheet.iter_rows(min_row=2, max_row=2, max_col=5), ())
                 column_headers = {**expected_headers,
-                                  2: "код кцр" if PERIODS[sheet.title] == "Y2025" else "код сц"}
+                                  2: "код кцр" if sheet_period(sheet.title).startswith("Y") else "код сц"}
                 for column, expected in column_headers.items():
                     if len(header) < column or normalized(header[column - 1].value) != expected:
                         source = {"sheet": sheet.title, "row": 2, "column": "ABCDE"[column - 1]}
                         return file_error("INVALID_HEADER", "Unexpected snapshot header", source)
-            sheets = [(sheet, PERIODS[sheet.title]) for sheet in book]
+            sheets = [(sheet, sheet_period(sheet.title)) for sheet in book]
             header_row, max_col = 2, 5
             key_column, total_column, unsent_column = 0, 3, 4
         key_pattern = ANONYMOUS if mode == "anonymous" else re.compile(r"[0-9]{7}")
