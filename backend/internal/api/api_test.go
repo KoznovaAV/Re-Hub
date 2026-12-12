@@ -39,7 +39,7 @@ func TestSnapshotContextDefaults(t *testing.T) {
 		t.Fatalf("date = %s", date)
 	}
 	scope, ok := context["period_scope"].([]string)
-	if !ok || len(scope) != 4 {
+	if !ok || len(scope) != 0 {
 		t.Fatalf("scope = %#v", context["period_scope"])
 	}
 	if context["file_kind"] != "snapshot" || context["mapping_profile"] != "customer_october_tabs_v1" {

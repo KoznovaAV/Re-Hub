@@ -165,7 +165,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	if fileError := firstFileError(result); fileError != nil {
 		if fileError.Code == "PERIOD_SCOPE_MISMATCH" {
-			writeError(w, 422, "INVALID_FILE", "Листы файла не соответствуют периодам среза. Для справочника «Все КЦР» выберите вкладку «Клиенты».")
+			writeError(w, 422, "INVALID_FILE", "Проверьте названия листов и даты периодов. Для нестандартного листа укажите свой формат Excel. Справочник «Все КЦР» загружайте на вкладке «Клиенты».")
 			return
 		}
 		writeError(w, http.StatusUnprocessableEntity, "INVALID_FILE", fileError.Message)
@@ -194,6 +194,15 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	scope := stringSlice(context["period_scope"])
+	if len(scope) == 0 {
+		seen := map[string]bool{}
+		for _, row := range rows {
+			if !seen[row.PeriodCode] {
+				seen[row.PeriodCode] = true
+				scope = append(scope, row.PeriodCode)
+			}
+		}
+	}
 	preview := r.URL.Query().Get("preview") == "true"
 	token := r.FormValue("preview_token")
 	var fingerprint string
@@ -212,6 +221,22 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		errorsList := append(parserErrors, domainErrors...)
+		configured, err := s.store.ListPeriods(r.Context())
+		if err != nil {
+			writeError(w, 500, "DB_ERROR", "Could not load periods")
+			return
+		}
+		known := map[string]bool{}
+		for _, period := range configured {
+			known[period.Code] = true
+		}
+		newPeriods := []string{}
+		for _, row := range validRows {
+			if !known[row.PeriodCode] {
+				known[row.PeriodCode] = true
+				newPeriods = append(newPeriods, row.PeriodCode)
+			}
+		}
 		out := []map[string]any{}
 		for _, row := range validRows {
 			out = append(out, map[string]any{"row": row.Row, "period": row.PeriodCode, "externalId": row.ExternalID, "total": row.TotalDocs, "unsent": row.NotSent, "inherited": row.TotalSourceID != "", "inheritedTotal": func() *int {
@@ -221,7 +246,7 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 				return nil
 			}(), "status": "update"})
 		}
-		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"accepted": len(validRows), "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false, "preview_token": token})
+		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"accepted": len(validRows), "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false, "preview_token": token, "new_periods": newPeriods})
 		return
 	}
 	profile, _ := context["mapping_profile"].(string)
@@ -370,7 +395,7 @@ func snapshotContext(r *http.Request) (map[string]any, time.Time, error) {
 		if context["mapping_profile"] == "explicit_columns_v1" {
 			return nil, time.Time{}, fmt.Errorf("Укажите период для выбранного листа.")
 		}
-		scope = []string{"Y2025", "2026Q1", "2026Q2", "2026Q3"}
+		scope = []string{}
 	}
 	context["period_scope"] = scope
 	return context, date, nil

@@ -117,11 +117,13 @@ func (s *Server) addClientAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p struct {
-		Kind    string `json:"kind"`
-		Number  string `json:"number"`
-		Date    string `json:"date"`
-		Status  string `json:"status"`
-		Comment string `json:"comment"`
+		Kind         string `json:"kind"`
+		Number       string `json:"number"`
+		Date         string `json:"date"`
+		Status       string `json:"status"`
+		Comment      string `json:"comment"`
+		Period       string `json:"period_code"`
+		SanctionType string `json:"sanction_type"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&p); err != nil {
 		writeError(w, 400, "INVALID_BODY", "Invalid JSON")
@@ -132,9 +134,23 @@ func (s *Server) addClientAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "INVALID_DATE", "date must be YYYY-MM-DD")
 		return
 	}
-	a, err := s.store.AddAction(r.Context(), r.PathValue("external_id"), actorID(r), store.ClientAction{Kind: p.Kind, Number: p.Number, Date: date, Status: p.Status, Comment: p.Comment})
+	a, err := s.store.AddAction(r.Context(), r.PathValue("external_id"), actorID(r), store.ClientAction{Kind: p.Kind, Number: p.Number, Date: date, Status: p.Status, Comment: p.Comment, Period: p.Period, SanctionType: p.SanctionType})
 	if errors.Is(err, store.ErrInvalidEvent) {
-		writeError(w, 422, "INVALID_ACTION", "kind, letter number, date and status are required")
+		writeError(w, 422, "INVALID_ACTION", "Проверьте период, вид записи, дату и реквизиты письма.")
+		return
+	}
+	switch {
+	case errors.Is(err, store.ErrClaimExists):
+		writeError(w, 409, "CLAIM_EXISTS", "В этом цикле уже есть претензия.")
+		return
+	case errors.Is(err, store.ErrFollowupExists):
+		writeError(w, 409, "FOLLOWUP_EXISTS", "Дальнейшая работа уже начата.")
+		return
+	case errors.Is(err, store.ErrClaimRequired):
+		writeError(w, 409, "CLAIM_REQUIRED", "Сначала зарегистрируйте претензию.")
+		return
+	case errors.Is(err, store.ErrActionCycleClosed):
+		writeError(w, 409, "WORK_CYCLE_CLOSED", "Сначала возобновите обзвон за этот период.")
 		return
 	}
 	if errors.Is(err, store.ErrForbidden) {

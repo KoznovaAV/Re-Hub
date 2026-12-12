@@ -267,13 +267,27 @@ class CustomerSnapshotTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_file(self.file, {**self.context, "key_mode": "kcr"})
 
+    def test_standard_profile_detects_new_quarter_and_year(self):
+        workbook = Workbook()
+        workbook.remove(workbook.active)
+        for title, second_column in (("IV кв. 2026", "Код СЦ"), ("весь 2027 год", "Код КЦР")):
+            sheet = workbook.create_sheet(title)
+            sheet.append([None])
+            sheet.append(["уникальны обезличинный идентификатор", second_column, None,
+                          "документов всего", "всего не отправлено документов"])
+            sheet.append(["AAA00001", None, None, 100, 25])
+        workbook.save(self.file)
+        result = parse_file(self.file, {**self.context, "period_scope": []})
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([row["data"]["period_code"] for row in result["rows"]], ["2026Q4", "Y2027"])
+
     def test_context_validation(self):
         self.make_fixture(rows_by_period=self.default_rows())
         invalid = [
             {**self.context, "snapshot_date": "20.10.2026"},
             {**self.context, "snapshot_date": 20261020},
             {**self.context, "period_scope": ["2026Q1", "2026Q1"]},
-            {**self.context, "period_scope": ["2026Q4"]},
+            {**self.context, "period_scope": ["2026Q5"]},
             {**self.context, "unexpected": True},
             {key: value for key, value in self.context.items() if key != "coverage"},
         ]

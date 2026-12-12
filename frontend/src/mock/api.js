@@ -346,9 +346,27 @@ export async function releaseClient(clientId,actor){
 }
 export async function addClientAction(clientId,payload,actor){
  if(store.live)return mutateClient(clientId,'/actions',payload,actor);
- const c=store.clients.find(c=>c.id===clientId);
- if(actor!=='admin'||!c||!['claim','sanction'].includes(payload.kind)||!payload.number?.trim()||!payload.date||!payload.status?.trim())return {ok:false,message:'Укажите вид, номер, дату письма и статус'};
- const action={...payload,id:crypto.randomUUID(),reason:payload.comment};
- const key=payload.kind==='claim'?'claims':'sanctions';(c[key]??=[]).unshift(action);
- c.events.unshift({id:crypto.randomUUID(),type:'claim',date:payload.date,title:payload.kind==='claim'?'Претензия':'Санкция',text:payload.number+': '+payload.status,author:users[actor].name});return {ok:true};
+ const client = store.clients.find(item => item.id === clientId);
+ if (actor !== 'admin' || !client || !['claim', 'sanction', 'followup'].includes(payload.kind) ||
+     !payload.date || (payload.kind !== 'followup' && (!payload.number?.trim() || !payload.status?.trim()))) {
+   return {ok:false, message:'Проверьте вид, дату и реквизиты письма.'};
+ }
+ const period = payload.period_code ?? store.reportPeriod;
+ const cycle = workCycle(client, period);
+ if (cycle.completed) return {ok:false, message:'Сначала возобновите обзвон за этот период.'};
+ const cycleKey = cycle.event?.id ?? 'initial';
+ const current = item => item.period_code === period && item.cycle_key === cycleKey;
+ const hasClaim = client.claims?.some(current);
+ if (payload.kind === 'claim' && hasClaim) return {ok:false, message:'В этом цикле уже есть претензия.'};
+ if (payload.kind === 'followup' && (!hasClaim || client.claimFollowups?.some(current))) {
+   return {ok:false, message:'Проверьте текущий этап претензионной работы.'};
+ }
+ const followup = payload.kind === 'followup';
+ const status = followup ? 'Дальнейшая работа' : payload.status;
+ const action = {...payload, status, id:crypto.randomUUID(), reason:payload.comment, period_code:period, cycle_key:cycleKey};
+ const key = followup ? 'claimFollowups' : payload.kind === 'claim' ? 'claims' : 'sanctions';
+ (client[key] ??= []).unshift(action);
+ client.events.unshift({id:crypto.randomUUID(),type:'claim',date:payload.date,title:'Претензионная работа',
+   text:followup ? status : payload.number + ': ' + status,author:users[actor].name,period});
+ return {ok:true};
 }
