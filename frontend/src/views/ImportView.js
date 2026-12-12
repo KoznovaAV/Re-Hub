@@ -4,7 +4,7 @@ import {buildErrorsCsv, buildMissingClientsCsv, missingClients, importErrorCell,
 import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { importClients, importSlice, confirmClients, confirmSlice } from "../mock/api.js";
-import { TODAY, formatDate, store, users, accountDetails, periods } from "../mock/data.js";
+import { TODAY, formatDate, periodLabel, store, users, accountDetails, periods } from "../mock/data.js";
 import { pushToast } from "../composables/useToast.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
@@ -68,6 +68,7 @@ export default defineComponent({
     let fileRequest = 0;
     const doneSummary = ref(null);
     const loading = ref(false);
+    const newPeriods = computed(() => (result.value?.new_periods ?? []).map(periodLabel).join(", "));
     const previewRows = computed(() => result.value?.rows ?? []);
     const errorRows = computed(() => result.value?.errors ?? []);
     const unmatched = computed(() => tab.value === "slice" ? missingClients(errorRows.value) : []);
@@ -285,7 +286,7 @@ export default defineComponent({
     return {
       visibleRows, rowPage, rowPages, visibleErrors, errorPage, errorPages, size,
       fileError, importErrorCell, importErrorHelp, unmatched, downloadUnmatched,
-      tab,live,store,snapshotDate,contextText,useMapping,layout,periods,saved,saveLayout,loadLayout,pendingFile,currentPreview,settings,
+      tab,live,store,snapshotDate,contextText,useMapping,layout,periods,saved,saveLayout,loadLayout,pendingFile,currentPreview,settings,newPeriods,
       step,
       result,
       doneSummary,
@@ -416,6 +417,7 @@ export default defineComponent({
                 </div>
               </div>
 
+              <p v-if="newPeriods" class="small">После сохранения появятся периоды: {{ newPeriods }}</p>
               <div v-if="unmatched.length" class="callout callout--warning section">
                 <div class="stack">
                   <strong>ID без пары в справочнике: {{ unmatched.length }}</strong>

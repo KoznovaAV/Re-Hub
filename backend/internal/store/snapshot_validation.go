@@ -2,11 +2,28 @@ package store
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+var periodCodePattern = regexp.MustCompile(`^(Y([1-9][0-9]{3})|([1-9][0-9]{3})Q([1-4]))$`)
+
+func calendarPeriod(code string) (year, quarter int, ok bool) {
+	match := periodCodePattern.FindStringSubmatch(code)
+	if match == nil {
+		return 0, 0, false
+	}
+	if match[2] != "" {
+		year, _ = strconv.Atoi(match[2])
+		return year, 0, true
+	}
+	year, _ = strconv.Atoi(match[3])
+	quarter, _ = strconv.Atoi(match[4])
+	return year, quarter, true
+}
 
 type snapshotQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
@@ -54,10 +71,15 @@ func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, da
 		if code == "" {
 			err := q.QueryRow(ctx, "SELECT id::text FROM report_periods WHERE label=$1", r.PeriodCode).Scan(&periodID)
 			if err == pgx.ErrNoRows {
-				code, message = "PERIOD_UNKNOWN", "Period is not configured"
+				if _, _, ok := calendarPeriod(r.PeriodCode); !ok {
+					code, message = "PERIOD_UNKNOWN", "Period is not configured"
+				}
 			} else if err != nil {
 				return nil, nil, err
 			}
+		}
+		if code == "" && r.TotalDocs == nil && periodID == "" {
+			code, message = "TOTAL_MISSING_FIRST_OBSERVATION", "No earlier total for this client and period"
 		}
 		if code == "" && r.TotalDocs == nil {
 			var total int
