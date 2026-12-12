@@ -1,23 +1,13 @@
-# Документы Re:Hub
+# Документация Re:Hub
 
-| Задача | Материал |
+| Тема | Где посмотреть |
 |---|---|
-| Скелет и запуск | [README](../README.md) |
-| Гипотезы и архитектура | [Актуальная карта](https://docs.google.com/spreadsheets/d/1gETbkHdQx-BQYldJ68EcK7wAJ8Qaq9qw/edit?usp=sharing&ouid=111340707382072381608&rtpof=true&sd=true) |
-| Данные, периоды, ошибки | [Контракт](data/ReHub_common_data_contract.md), [T-02](data/T-02_import_and_period_rules.md), [профиль октябрьского XLSX](data/customer-october-xlsx.md) |
-| Схема компонентов | [Актуальная схема и путь данных](architecture/components.md) |
-| Разделение Python и Go | [Граница записи](architecture/ownership.md), [JSON-схемы](../contracts/) |
-| Парсер XLSX и V-02 | [parser-service README](../parser-service/README.md), [V-02](../reports/V-02-synthetic-results.md) |
-| QA Q-01…Q-04 | [QA-отчёты](../reports/qa/README.md), [M-05](scenarios/M-05-pilot-protocol.md) |
-| Готовность и следующие проверки | [Свидетельства спринта](../reports/sprint-evidence.md), [GitHub Project](https://github.com/users/KoznovaAV/projects/5/views/1) |
+| Локальный запуск и проверка | [README](../README.md), [сценарий показа](scenarios/sprint5-demo.md) |
+| Состав MVP и бэклог | [Состояние MVP](mvp-status.md), [доска команды](https://github.com/users/KoznovaAV/projects/5/views/1) |
+| Архитектура | [Компоненты и путь данных](architecture/components.md), [граница записи](architecture/ownership.md), [OpenAPI](../backend/contracts/openapi.yaml), [JSON-схемы](../contracts/) |
+| XLSX, периоды и ошибки | [Контракт данных](data/ReHub_common_data_contract.md), [правила импорта](data/T-02_import_and_period_rules.md), [профиль октябрьского XLSX](data/customer-october-xlsx.md) |
+| Роли и сценарии | [Роли и состояния](scenarios/roles-and-statuses.md), [сверка замечаний заказчика](scenarios/customer-comments-check.md) |
+| Тесты и производительность | [QA](../reports/qa/README.md), [производительность парсера](../reports/p-tasks/performance.md), [контроль доступа](../scripts/qa/check_sessions.py) |
+| Исследования и решения | [Статус H‑00](../reports/H-00-status.md), [методика замера](scenarios/user-measurements.md), [журнал решений](decisions/change-log.md), [карта гипотез](https://docs.google.com/spreadsheets/d/1gETbkHdQx-BQYldJ68EcK7wAJ8Qaq9qw/edit) |
 
-При расхождении документов используйте [журнал решений](decisions/change-log.md). Материалы с рабочими строками заказчика остаются в закрытом контуре команды.
-
-- [Требования ревью](scenarios/customer-review.md)
-- [Проверка H-00](../reports/H-00-status.md)
-
-- [Роли и состояния](scenarios/roles-and-statuses.md)
-- [Автоматизированный эксперимент H-00](../reports/h00/automated.md)
-
-- [Проверка готовности прототипа](../reports/prototype-readiness.md)
-- [Работа с изменениями](../CONTRIBUTING.md)
+Исходные выгрузки со строками заказчика хранятся в закрытом контуре команды. В репозитории есть синтетические файлы и агрегированные результаты проверок.
