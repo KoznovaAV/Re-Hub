@@ -1,16 +1,31 @@
-# Re:Hub
+<h1 align="center">Re:Hub</h1>
 
-Re:Hub помогает команде КЦР собрать список обзвона по оригиналам документов, распределить клиентов и сохранить результаты звонков.
+<p align="center">
+  Re:Hub помогает команде КЦР собрать список обзвона по оригиналам документов,<br>
+  распределить клиентов и сохранить результаты звонков.
+</p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&style=for-the-badge&logo=github&label=CI)](https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml)
-[![Vue 3](https://img.shields.io/badge/Vue-3-237E64?style=for-the-badge&logo=vuedotjs&logoColor=white)](frontend/)
-[![Go 1.25](https://img.shields.io/badge/Go-1.25-007D9C?style=for-the-badge&logo=go&logoColor=white)](backend/)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-315E83?style=for-the-badge&logo=python&logoColor=white)](parser-service/)
-[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-3C6290?style=for-the-badge&logo=postgresql&logoColor=white)](docker-compose.yml)
+<p align="center">
+  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;style=for-the-badge&amp;logo=github&amp;label=CI&amp;labelColor=6748BD&amp;logoColor=white"></a>
+  <a href="frontend/"><img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-236A57?style=for-the-badge&amp;labelColor=158466&amp;logo=vuedotjs&amp;logoColor=white"></a>
+  <a href="backend/"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-106382?style=for-the-badge&amp;labelColor=187993&amp;logo=go&amp;logoColor=white"></a>
+  <a href="parser-service/"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-8E441B?style=for-the-badge&amp;labelColor=AB541F&amp;logo=python&amp;logoColor=white"></a>
+  <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-3E4991?style=for-the-badge&amp;labelColor=515DB5&amp;logo=postgresql&amp;logoColor=white"></a>
+</p>
 
-[Запуск](#запуск) · [Сценарий показа](docs/scenarios/sprint5-demo.md) · [Бэклог](docs/mvp-status.md) · [Замеры H‑00](#проверка-гипотезы-h-00)
+<p align="center">
+  <a href="#запуск">Запуск</a> ·
+  <a href="docs/scenarios/sprint5-demo.md">Сценарий показа</a> ·
+  <a href="docs/mvp-status.md">Бэклог</a> ·
+  <a href="#проверка-гипотезы-h-00">Замеры H‑00</a>
+</p>
 
-![Главная Re:Hub с синтетическими данными](reports/qa/workspace/sprint5-dashboard.webp)
+<p align="center">
+  <a href="reports/qa/workspace/sprint5-dashboard.webp"><img src="reports/qa/workspace/sprint5-dashboard.webp" width="48%" alt="Главная Re:Hub в светлой теме"></a>
+  <a href="reports/qa/workspace/sprint5-dashboard-dark.webp"><img src="reports/qa/workspace/sprint5-dashboard-dark.webp" width="48%" alt="Главная Re:Hub в тёмной теме"></a>
+</p>
+
+<p align="center"><sub>Светлая и тёмная темы на одном синтетическом наборе. Нажмите на скриншот, чтобы увеличить.</sub></p>
 
 ## Что умеет Re:Hub
 
