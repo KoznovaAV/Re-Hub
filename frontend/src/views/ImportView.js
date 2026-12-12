@@ -177,7 +177,7 @@ export default defineComponent({
         try {
           const { kind, date, context } = checkedSettings.value;
           const { data } = await upload(pendingFile.value, kind, {
-            date, context, acceptPartial: acceptPartial.value,
+            date, context, acceptPartial: acceptPartial.value, previewToken: result.value.preview_token,
           });
           const counters = data.counters;
           result.value.errors = data.errors ?? [];
@@ -194,6 +194,10 @@ export default defineComponent({
             pushToast("Данные сохранены. Список не обновился", "Перезагрузите страницу. Повторно загружать файл не нужно.", "warning");
           }
         } catch (error) {
+          if (error.code === "PREVIEW_STALE") {
+            checkedSettings.value = null;
+            acceptPartial.value = false;
+          }
           pushToast("Не удалось подтвердить импорт", error.message, "error");
         } finally {
           loading.value = false;

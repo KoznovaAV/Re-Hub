@@ -286,6 +286,9 @@ paths:
                 context:
                   type: string
                   description: JSON ImportContext v1. Профиль explicit_columns_v1 принимает один лист и один период.
+                preview_token:
+                  type: string
+                  description: Токен из предпросмотра среза. Повтор с тем же файлом возвращает тот же результат.
                 accept_partial:
                   type: string
                   enum:
@@ -302,6 +305,12 @@ paths:
                 $ref: '#/components/schemas/ImportResult'
         '400':
           description: Неверный multipart, расширение или размер файла
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: PREVIEW_STALE. Повторите предпросмотр перед сохранением.
           content:
             application/json:
               schema:
@@ -1661,6 +1670,9 @@ components:
       - counters
       - fatal
       properties:
+        preview_token:
+          type: string
+          description: Версия предпросмотра среза.
         rows:
           type: array
           items:

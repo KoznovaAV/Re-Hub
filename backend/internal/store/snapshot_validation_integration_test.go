@@ -2,10 +2,12 @@ package store
 
 import (
 	"context"
-	"github.com/KoznovaAV/Re-Hub/backend/internal/db"
+	"errors"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/KoznovaAV/Re-Hub/backend/internal/db"
 )
 
 func TestSnapshotDomainRulesAndPartialPersistence(t *testing.T) {
@@ -24,6 +26,7 @@ func TestSnapshotDomainRulesAndPartialPersistence(t *testing.T) {
 	}
 	codes := []string{"PDOMAIN-A", "PDOMAIN-B", "PDOMAIN-C", "PDOMAIN-D"}
 	defer func() {
+		p.Exec(ctx, "DELETE FROM import_jobs WHERE file_name='p-domain-test'")
 		p.Exec(ctx, "DELETE FROM slices WHERE file_name='p-domain-test'")
 		p.Exec(ctx, "DELETE FROM clients WHERE external_id=ANY($1::text[])", codes)
 	}()
@@ -90,4 +93,50 @@ func TestSnapshotDomainRulesAndPartialPersistence(t *testing.T) {
 			t.Fatalf("%+v: %v %v", v, errors, e)
 		}
 	}
+
+	scope := []string{"2026Q3"}
+	date := day("2026-01-05")
+	raw := []ParsedRow{row(codes[0], 10, nil)}
+	_, _, stale, err := s.PreviewSnapshot(ctx, scope, date, raw, nil, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("2026-01-04", []ParsedRow{row(codes[0], 50, &total)})
+	commit := func(options SnapshotCommit, input []ParsedRow) (*ImportResult, error) {
+		return s.CommitSnapshot(ctx, "p-domain-test", "customer_october_tabs_v1", scope, date, "", len(input), input, nil, options)
+	}
+	if _, err := commit(SnapshotCommit{Token: stale, Fingerprint: "fixture"}, raw); !errors.Is(err, ErrStalePreview) {
+		t.Fatalf("changed import revision must invalidate preview, got %v", err)
+	}
+	if _, err := commit(SnapshotCommit{}, []ParsedRow{row("PDOMAIN-UNKNOWN", 1, &total)}); !errors.Is(err, ErrEmptyImport) {
+		t.Fatalf("invalid rows must not create an import, got %v", err)
+	}
+	_, _, token, err := s.PreviewSnapshot(ctx, scope, date, raw, nil, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := commit(SnapshotCommit{Token: token, Fingerprint: "different"}, raw); !errors.Is(err, ErrStalePreview) {
+		t.Fatalf("token must bind the uploaded file and settings, got %v", err)
+	}
+	options := SnapshotCommit{Token: token, Fingerprint: "fixture"}
+	type outcome struct {
+		result *ImportResult
+		err    error
+	}
+	replies := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			result, err := commit(options, raw)
+			replies <- outcome{result, err}
+		}()
+	}
+	first, second := <-replies, <-replies
+	if first.err != nil || second.err != nil || first.result.RowsOK != 1 || first.result.ImportID != second.result.ImportID {
+		t.Fatalf("two commits must return the same import job: %+v %+v", first, second)
+	}
+	var jobCount int
+	if err := p.QueryRow(ctx, "SELECT count(*) FROM import_jobs WHERE preview_token=$1", token).Scan(&jobCount); err != nil || jobCount != 1 {
+		t.Fatalf("expected one persisted import job, got %d: %v", jobCount, err)
+	}
+
 }
