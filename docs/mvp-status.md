@@ -17,6 +17,8 @@
 
 ## Задачи в GitHub
 
+[Все закрытые задачи с исполнителями](closed-issues.md).
+
 | Статус | Задачи |
 |---|---|
 | Готово · данные и правила | [#48](https://github.com/KoznovaAV/Re-Hub/issues/48), [#49](https://github.com/KoznovaAV/Re-Hub/issues/49), [#50](https://github.com/KoznovaAV/Re-Hub/issues/50), [#52](https://github.com/KoznovaAV/Re-Hub/issues/52), [#69](https://github.com/KoznovaAV/Re-Hub/issues/69), [#71](https://github.com/KoznovaAV/Re-Hub/issues/71) |
