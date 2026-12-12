@@ -20,7 +20,7 @@ func TestValidateSnapshotDuplicateKey(t *testing.T) {
 		{ExternalID: "NEG00001", PeriodCode: "2026Q3", Row: 2, Sheet: "3 кв 2026", NotSent: 1, TotalDocs: &total},
 		{ExternalID: "NEG00001", PeriodCode: "2026Q3", Row: 3, Sheet: "3 кв 2026", NotSent: 2, TotalDocs: &total},
 	}
-	valid, problems, err := validateSnapshot(context.Background(), unusedQuerier{}, []string{"2026Q3"}, time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC), rows)
+	valid, problems, err := validateSnapshot(context.Background(), unusedQuerier{}, []string{"2026Q3"}, time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC), rows, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

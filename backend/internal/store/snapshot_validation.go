@@ -14,9 +14,9 @@ type snapshotQuerier interface {
 
 // ValidateSnapshot uses the same domain rules as the transactional write.
 func (s *Store) ValidateSnapshot(ctx context.Context, scope []string, date time.Time, rows []ParsedRow) ([]ParsedRow, []ParsedError, error) {
-	return validateSnapshot(ctx, s.pool, scope, date, rows)
+	return validateSnapshot(ctx, s.pool, scope, date, rows, nil)
 }
-func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, date time.Time, rows []ParsedRow) ([]ParsedRow, []ParsedError, error) {
+func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, date time.Time, rows []ParsedRow, parserErrors []ParsedError) ([]ParsedRow, []ParsedError, error) {
 	valid := []ParsedRow{}
 	problems := []ParsedError{}
 	counts := map[string]int{}
@@ -26,6 +26,11 @@ func validateSnapshot(ctx context.Context, q snapshotQuerier, scope []string, da
 	}
 	for _, r := range rows {
 		counts[r.ExternalID+"\x00"+r.PeriodCode]++
+	}
+	for _, problem := range parserErrors {
+		if problem.Scope == "row" && problem.ExternalID != "" && problem.PeriodCode != "" {
+			counts[problem.ExternalID+"\x00"+problem.PeriodCode]++
+		}
 	}
 	for _, r := range rows {
 		code, message := "", ""
