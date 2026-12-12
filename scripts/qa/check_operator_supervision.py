@@ -81,11 +81,18 @@ def main():
             rows.nth(i).get_by_role("checkbox").check()
         button(admin, "Распределить").click()
         dialog = admin.get_by_role("dialog", name="Распределить клиентов")
-        dialog.get_by_label("Оператор А").check()
-        dialog.get_by_label("Оператор Б").check()
-        button(dialog, "Поровну").click()
         first_quota = dialog.get_by_label("Клиентов: Оператор А")
         second_quota = dialog.get_by_label("Клиентов: Оператор Б")
+        first_quota.fill("1")
+        second_quota.fill("1")
+        for name in ("Оператор А", "Оператор Б"):
+            expect(dialog.get_by_role("checkbox", name=name, exact=True)).to_be_checked()
+        expect(dialog.get_by_text("Осталось распределить: 1")).to_be_visible()
+        expect(button(dialog, "Подтвердить распределение")).to_be_disabled()
+        second_quota.fill("2")
+        expect(button(dialog, "Подтвердить распределение")).to_be_enabled()
+
+        button(dialog, "Поровну").click()
         expect(first_quota).to_have_value("2")
         expect(second_quota).to_have_value("1")
         assert call(admin, f"/clients/{codes[0]}")["data"].get("assigned_to") is None
