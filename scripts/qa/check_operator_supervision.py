@@ -6,15 +6,13 @@ from uuid import uuid4
 from openpyxl import Workbook, load_workbook
 from playwright.sync_api import expect, sync_playwright
 
-from run_qa import Api, BASE, OPERATOR_1, OPERATOR_2, PERIOD, TODAY, import_clients, import_snapshot, prepare
+from run_qa import BASE, OPERATOR_1, OPERATOR_2, PERIOD, TODAY, prepare
 
 
 def main():
-    admin_api = Api()
     temp, root = prepare("QAS")
     with temp:
-        import_clients(admin_api, root)
-        import_snapshot(admin_api, root, "snapshot_1")
+        files = {name: (root / name).read_bytes() for name in ("clients.xlsx", "snapshot_1.xlsx")}
         workbook = load_workbook(root / "clients.xlsx")
         workbook.active["A3"] = "=NA()"
         error_xlsx = BytesIO()
@@ -61,6 +59,19 @@ def main():
 
         navigation = admin.get_by_role("navigation")
         navigation.get_by_role("button", name="Импорт данных").click()
+        for name, sheet in (("clients.xlsx", "Клиенты"), ("snapshot_1.xlsx", "Срез")):
+            admin.get_by_role("tab", name=sheet, exact=True).click()
+            if sheet == "Срез":
+                admin.get_by_label("Дата среза").fill("2026-09-29")
+            admin.locator('input[type="file"]').set_input_files({
+                "name": name, "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "buffer": files[name],
+            })
+            expect(admin.get_by_text("Предпросмотр импорта", exact=True)).to_be_visible()
+            button(admin, "Подтвердить импорт").click()
+            expect(button(admin, "Загрузить ещё")).to_be_visible()
+            button(admin, "Загрузить ещё").click()
+        admin.get_by_role("tab", name="Клиенты", exact=True).click()
         for filename, file, hint in (
             ("history.xlsx", historical_xlsx, "Лист «1-3 кв 25» содержит исторические статусы"),
             ("error.xlsx", error_xlsx, "Укажите проверенное исходное значение."),
@@ -123,10 +134,21 @@ def main():
         call(first, "/pool/distribute", 403, method="POST", data=conflict)
 
         code = next(code for code in codes[:3] if call(admin, f"/clients/{code}")["data"]["assigned_to"] == OPERATOR_1)
-        for result in ("Дозвон", "Недозвон"):
-            call(first, f"/clients/{code}/events", 201, method="POST", data={
-                "event_type": "call", "event_date": date, "period_code": PERIOD, "result": result,
-            })
+        first.reload()
+        row = first.get_by_role("row").filter(has_text=code)
+        expect(row).to_have_count(1)
+        button(row, "Открыть").click()
+        button(first, "Зафиксировать взаимодействие").click()
+        event = first.get_by_role("dialog", name="Зафиксировать событие")
+        event.get_by_role("textbox", name="Комментарий", exact=True).fill("Проверка спринта 5")
+        button(event, "Сохранить").click()
+        expect(first.get_by_text("Событие добавлено", exact=True)).to_be_visible()
+        first.reload()
+        button(first.get_by_role("row").filter(has_text=code), "Открыть").click()
+        expect(first.get_by_text("Проверка спринта 5", exact=True)).to_be_visible()
+        call(first, f"/clients/{code}/events", 201, method="POST", data={
+            "event_type": "call", "event_date": date, "period_code": PERIOD, "result": "Недозвон",
+        })
         call(first, f"/clients/{code}/reassign", method="POST", data={"user_id": OPERATOR_2})
         call(first, f"/operators/activity?date={date}", 403)
 
