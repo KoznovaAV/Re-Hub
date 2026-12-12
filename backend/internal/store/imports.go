@@ -9,24 +9,39 @@ import (
 )
 
 func (s *Store) SaveSnapshot(ctx context.Context, fileName, sourceProfile string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError) (*ImportResult, error) {
+	return s.CommitSnapshot(ctx, fileName, sourceProfile, scope, snapshotDate, userID, totalRows, rows, parserErrors, SnapshotCommit{AcceptPartial: true})
+}
+
+func (s *Store) CommitSnapshot(ctx context.Context, fileName, sourceProfile string, scope []string, snapshotDate time.Time, userID string, totalRows int, rows []ParsedRow, parserErrors []ParsedError, options SnapshotCommit) (*ImportResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
-	// Serialize validation and writes across imports so inherited totals cannot race.
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(72634801)"); err != nil {
+	if err := lockImports(ctx, tx); err != nil {
 		return nil, err
+	}
+	if options.Token != "" {
+		replayed, err := checkSnapshotPreview(ctx, tx, options)
+		if replayed != nil || err != nil {
+			return replayed, err
+		}
 	}
 	if snapshotDate.IsZero() {
 		snapshotDate = time.Now()
 	}
-	rows, domainErrors, err := validateSnapshot(ctx, tx, scope, snapshotDate, rows)
+	rows, domainErrors, err := validateSnapshot(ctx, tx, scope, snapshotDate, rows, parserErrors)
 	if err != nil {
 		return nil, err
 	}
 	parserErrors = append(parserErrors, domainErrors...)
+	if len(rows) == 0 {
+		return nil, ErrEmptyImport
+	}
+	if len(parserErrors) > 0 && !options.AcceptPartial {
+		return nil, ErrPartialImport
+	}
 	importID, err := createImportJob(ctx, tx, "snapshot", fileName, scope, userID)
 	if err != nil {
 		return nil, err
@@ -115,8 +130,8 @@ func (s *Store) SaveSnapshot(ctx context.Context, fileName, sourceProfile string
 	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE import_jobs
-		SET status = $1, rows_total = $2, rows_ok = $3, rows_errors = $4
-		WHERE id = $5::uuid`, status, totalRows, rowsOK, len(importErrors), importID); err != nil {
+		SET status = $1, rows_total = $2, rows_ok = $3, rows_errors = $4, preview_token = NULLIF($6, '')
+		WHERE id = $5::uuid`, status, totalRows, rowsOK, len(importErrors), importID, options.Token); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -134,6 +149,13 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+
+	if err := lockImports(ctx, tx); err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, ErrEmptyImport
+	}
 
 	importID, err := createImportJob(ctx, tx, "clients", fileName, nil, userID)
 	if err != nil {
@@ -280,7 +302,13 @@ func (s *Store) ImportExists(ctx context.Context, importID string) (bool, error)
 
 // ListImportErrors returns persisted parser/domain errors for CSV download.
 func (s *Store) ListImportErrors(ctx context.Context, importID string) ([]ParsedError, error) {
-	rows, err := s.pool.Query(ctx, `
+	return listImportErrors(ctx, s.pool, importID)
+}
+
+func listImportErrors(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, importID string) ([]ParsedError, error) {
+	rows, err := q.Query(ctx, `
 		SELECT scope, row_number, COALESCE(column_name, ''), code, message,
 		       COALESCE(raw_value, ''), COALESCE(external_id, ''), COALESCE(period_code, ''), COALESCE(source_sheet, '')
 		FROM import_errors

@@ -25,6 +25,7 @@ export async function request(path,{method='GET',body,actor=store.actor}={}){
    : result.message ?? result.error ?? 'Запрос не выполнен';
   const error = new Error(message);
   error.status = response.status;
+  error.code = result.code;
   throw error;
  }
  return result;
@@ -63,8 +64,9 @@ export async function mutateClient(clientId,path,body,actor){
   return {ok:true,...result,ownerName:ownerName || 'Свободен'};
  }catch(error){return {ok:false,message:error.message};}
 }
-export async function upload(file,kind,{preview=false,date,context,acceptPartial=false}={}){
+export async function upload(file,kind,{preview=false,date,context,acceptPartial=false,previewToken}={}){
  const form=new FormData();form.append('file',file);if(date)form.append('snapshot_date',date);
  if(context)form.append('context',context);form.append('accept_partial',String(acceptPartial));
+ if(previewToken)form.append('preview_token',previewToken);
  return request((kind==='clients'?'/clients/import':'/slices')+(preview?'?preview=true':''),{method:'POST',body:form});
 }

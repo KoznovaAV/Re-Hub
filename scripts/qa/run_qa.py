@@ -128,7 +128,7 @@ def rewrite_ids(root: Path, prefix: str, offset: int = 0):
 
 
 def upload(api: Api, endpoint: str, workbook: Path, context: str,
-           accept_partial: bool = False, expected=201):
+           accept_partial: bool = False, expected=201, preview_token: str | None = None):
     boundary = "qa-" + uuid.uuid4().hex
     parts = [
         (f"--{boundary}\r\n"
@@ -144,6 +144,10 @@ def upload(api: Api, endpoint: str, workbook: Path, context: str,
         parts.append((f"--{boundary}\r\n"
                       'Content-Disposition: form-data; name="accept_partial"\r\n\r\n'
                       "true\r\n").encode("utf-8"))
+    if preview_token is not None:
+        parts.append((f"--{boundary}\r\n"
+                      'Content-Disposition: form-data; name="preview_token"\r\n\r\n'
+                      f"{preview_token}\r\n").encode("utf-8"))
     parts.append(f"--{boundary}--\r\n".encode("utf-8"))
     return api.call("POST", endpoint, b"".join(parts),
                     content_type=f"multipart/form-data; boundary={boundary}",
@@ -300,9 +304,14 @@ def q02(admin: Api, operator: Api):
         expect("DUPLICATE_KEY" in csv_text and '"Лист";"Строка"' in csv_text,
                "error CSV does not contain codes/header")
 
-        upload(admin, "/api/v1/slices", path, context, expected=422)
+        upload(admin, "/api/v1/slices", path, context, expected=422, preview_token=preview["preview_token"])
+        import_clients(admin, root)
+        _, stale = upload(admin, "/api/v1/slices", path, context, accept_partial=True,
+                          expected=409, preview_token=preview["preview_token"])
+        expect(stale.get("code") == "PREVIEW_STALE", f"stale snapshot response: {stale}")
+        _, preview = upload(admin, "/api/v1/slices?preview=true", path, context, expected=200)
         _, partial = upload(admin, "/api/v1/slices", path, context,
-                            accept_partial=True, expected=201)
+                            accept_partial=True, expected=201, preview_token=preview["preview_token"])
         data = partial["data"]
         expect(data["status"] == "partial", f"status: {data['status']}")
         expect(data["counters"]["rows_ok"] == preview["counters"]["accepted"],
@@ -331,7 +340,8 @@ def q02(admin: Api, operator: Api):
         expect(history, f"valid row was not preserved for {valid_code}")
 
         _, repeated = upload(admin, "/api/v1/slices", path, context,
-                             accept_partial=True, expected=201)
+                             accept_partial=True, expected=201, preview_token=preview["preview_token"])
+        expect(repeated["data"]["import_id"] == data["import_id"], "retry created another import job")
         expect(repeated["data"]["counters"]["rows_ok"] == data["counters"]["rows_ok"],
                "repeated import changed accepted rows")
         _, repeated_card = admin.call("GET", f"/api/v1/clients/{valid_code}")
