@@ -104,6 +104,8 @@ func TestCustomerRequirementsPersistThroughAPI(t *testing.T) {
 	}
 	request("POST", "/clients/REQ-A/actions", b, "operator", `{"kind":"claim","number":"42","date":"2026-11-01","status":"Направлена"}`, 403)
 	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"claim","number":"42","date":"2026-11-01","status":"Направлена"}`, 201)
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"claim","period_code":"2026Q3","number":"43","date":"2026-11-02","status":"Направлена"}`, 409)
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"followup","period_code":"2026Q2","date":"2026-11-02"}`, 409)
 	read := request("GET", "/clients/REQ-A", demoAdminID, "admin", "", 200)
 	if len(read["history"].([]any)) != 2 || len(read["actions"].([]any)) != 1 {
 		t.Fatal("history/actions lost after new read")
@@ -119,5 +121,9 @@ func TestCustomerRequirementsPersistThroughAPI(t *testing.T) {
 	if !historical {
 		t.Fatal("actual historical event date lost")
 	}
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"sanction","sanction_type":"fine","period_code":"2026Q3","number":"44","date":"2026-11-02","status":"Внесён"}`, 201)
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"followup","period_code":"2026Q3","date":"2026-11-02"}`, 201)
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"followup","period_code":"2026Q3","date":"2026-11-02"}`, 409)
+	request("POST", "/clients/REQ-A/actions", demoAdminID, "admin", `{"kind":"claim","period_code":"2026Q2","number":"45","date":"2026-11-02","status":"Направлена"}`, 201)
 	request("GET", "/workspace", b, "operator", "", 200)
 }

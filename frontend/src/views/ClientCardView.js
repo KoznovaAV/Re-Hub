@@ -65,7 +65,7 @@ export default defineComponent({
         transferBusy.value = false;
       }
     }
-    const actionForm=reactive({kind:'claim',number:'',date:TODAY,status:'Направлена',comment:''});
+    const actionForm=reactive({kind:'claim',sanction_type:'fine',number:'',date:TODAY,status:'Направлена',comment:''});
     const promiseOptions=[{value:'custom',label:'Своя дата'},{value:'month',label:'Конец текущего месяца'},{value:'next-month',label:'Конец следующего месяца'}];
 
     const form = reactive({ date:TODAY,promiseChoice:"custom", callbackOn: "", type: "call", result: "Дозвон", promise: "", comment: "" });
@@ -75,7 +75,23 @@ export default defineComponent({
     const claims = computed(() => client.value?.claims ?? []);
     const sanctions = computed(() => client.value?.sanctions ?? []);
 
-    const interactions = computed(() => (client.value?.events ?? []).filter(e=>["call","email","comment"].includes(e.type) || (e.type === 'system' && cycleTitle(e.result))));
+    const isCurrentAction = item => item.period_code === store.reportPeriod && item.cycle_key === (cycle.value.event?.id ?? 'initial');
+    const currentClaim = computed(() => claims.value.find(isCurrentAction));
+    const currentFollowup = computed(() => client.value?.claimFollowups?.find(isCurrentAction));
+    const canRecordAction = computed(() => isAdmin.value && Boolean(store.reportPeriod) && !cycle.value.completed);
+    const actionOptions = computed(() => [
+      ...(currentClaim.value ? [] : [{value:'claim',label:'Претензия'}]),
+      {value:'sanction',label:'Санкция'},
+    ]);
+    const sanctionOptions = [{value:'fine',label:'Штраф'},{value:'certificate_revocation',label:'Отзыв сертификатов'}];
+    const sanctionLabel = type => sanctionOptions.find(item => item.value === type)?.label ?? 'Санкция';
+    function openAction(followup = false) {
+      Object.assign(actionForm, {kind:followup ? 'followup' : actionOptions.value[0].value,
+        sanction_type:'fine',number:'',date:TODAY,status:'Направлена',comment:''});
+      actionOpen.value = true;
+    }
+
+    const interactions = computed(() => (client.value?.events ?? []).filter(e=>["call","email","comment","claim"].includes(e.type) || (e.type === 'system' && cycleTitle(e.result))));
     const hasImportant = computed(() => Boolean(client.value && (client.value.previousClaim ||
       (!cycle.value.completed && metrics.value?.overdue) || metrics.value?.missing || metrics.value?.inherited)));
     const timeline = computed(() => {
@@ -175,7 +191,21 @@ export default defineComponent({
 
     async function transfer(){const r=await reassignClient(client.value.id,props.actor,target.value);if(r.ok){transferOpen.value=false;pushToast('Клиент передан','Ответственный изменён');}else pushToast('Не удалось передать',r.message,'error');}
     async function release(){const r=await releaseClient(client.value.id,props.actor);if(r.ok)pushToast('Клиент освобождён','Освобождение записано в истории');else pushToast('Не удалось освободить',r.message,'error');}
-    async function saveAction(){const r=await addClientAction(client.value.id,{...actionForm},props.actor);if(r.ok){actionOpen.value=false;pushToast('Запись сохранена','Реквизиты письма добавлены в историю');}else pushToast('Не удалось сохранить',r.message,'error');}
+    async function saveAction() {
+      if (loading.action || !canRecordAction.value) return;
+      loading.action = true;
+      try {
+        const payload = {...actionForm,period_code:store.reportPeriod,
+          sanction_type:actionForm.kind === 'sanction' ? actionForm.sanction_type : ''};
+        const result = await addClientAction(client.value.id, payload, props.actor);
+        if (result.ok) {
+          actionOpen.value = false;
+          pushToast('Запись сохранена','Действие добавлено в историю клиента');
+        } else pushToast('Не удалось сохранить',result.message,'error');
+      } finally {
+        loading.action = false;
+      }
+    }
 
     async function recordLetter(subject) {
       if (loading.letter || !canAct.value || cycle.value.completed) return;
@@ -233,7 +263,7 @@ export default defineComponent({
       form,
       errors,
       claims,
-      sanctions,
+      sanctions, currentClaim, currentFollowup, canRecordAction, actionOptions, sanctionOptions, sanctionLabel, openAction,
       timeline,
       resultOptions,
       typeOptions,
@@ -269,7 +299,7 @@ export default defineComponent({
         <div class="row row--wrap">
           <UiButton v-if="canAct" variant="secondary" :loading="transferBusy" @click="openTransfer">Передать оператору</UiButton>
  <UiButton v-if="canAct" variant="secondary" @click="release">Освободить</UiButton>
- <UiButton v-if="isAdmin" variant="secondary" @click="actionOpen=true">Претензия / санкция</UiButton>
+ <UiButton v-if="canRecordAction" variant="secondary" @click="openAction()">{{ currentClaim ? 'Добавить санкцию' : 'Претензия / санкция' }}</UiButton>
  <UiButton v-if="metrics.free && !isAdmin" variant="secondary" :loading="loading.take" @click="take">Взять в работу</UiButton>
           <UiButton v-if="canAct && !cycle.completed && client.stage !== 'Закрыт'" variant="primary" @click="openCall">Зафиксировать взаимодействие</UiButton>
           <UiButton v-if="!canAct && !cycle.completed && metrics.owner && !isAdmin" variant="secondary" :loading="loading.takeOver" @click="takeOver">Забрать в работу</UiButton>
@@ -323,11 +353,15 @@ export default defineComponent({
               <h3>Претензии и санкции</h3>
               <span class="client-overview__subtitle">{{ claims.length + sanctions.length ? claims.length + ' ' + plural(claims.length, ['претензия', 'претензии', 'претензий']) + ' · ' + sanctions.length + ' ' + plural(sanctions.length, ['санкция', 'санкции', 'санкций']) : 'Нет записей' }}</span>
             </header>
+            <div v-if="currentClaim" class="row row--wrap section">
+              <UiBadge :tone="currentFollowup ? 'accent' : 'warning'">{{ currentFollowup ? 'Дальнейшая работа' : 'Претензионная работа' }} · {{ periodLabel(store.reportPeriod) }}</UiBadge>
+              <UiButton v-if="canRecordAction && !currentFollowup" size="sm" variant="secondary" @click="openAction(true)">Начать дальнейшую работу</UiButton>
+            </div>
             <div v-if="claims.length" class="stack stack--sm section">
               <div v-for="claim in claims" :key="claim.id" class="attention-item">
                 <div>
                   <div class="table__primary">Претензия № {{ claim.number }}</div>
-                  <div class="table__secondary">{{ formatDate(claim.date) }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
+                  <div class="table__secondary">{{ formatDate(claim.date) }} · {{ claim.period_code ? periodLabel(claim.period_code) : 'Период не указан' }}<span v-if="claim.author_name"> · Внёс: {{ claim.author_name }}</span></div>
                   <p v-if="claim.reason" class="small">{{ claim.reason }}</p>
                 </div>
                 <UiBadge :tone="claim.status === 'Закрыта' ? 'success' : 'danger'">{{ claim.status }}</UiBadge>
@@ -336,8 +370,8 @@ export default defineComponent({
             <div v-if="sanctions.length" class="stack stack--sm section">
               <div v-for="sanction in sanctions" :key="sanction.id" class="attention-item">
                 <div>
-                  <div class="table__primary">Санкция № {{ sanction.number ?? sanction.type }}</div>
-                  <div class="table__secondary">{{ formatDate(sanction.date) }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
+                  <div class="table__primary">{{ sanctionLabel(sanction.sanction_type) }} № {{ sanction.number ?? sanction.type }}</div>
+                  <div class="table__secondary">{{ formatDate(sanction.date) }} · {{ sanction.period_code ? periodLabel(sanction.period_code) : 'Период не указан' }}<span v-if="sanction.author_name"> · Внёс: {{ sanction.author_name }}</span></div>
                   <p v-if="sanction.comment || sanction.amount" class="small">{{ sanction.comment || sanction.amount }}</p>
                 </div>
                 <UiBadge :tone="sanction.status === 'Списана' ? 'success' : 'warning'">{{ sanction.status }}</UiBadge>
@@ -486,14 +520,18 @@ export default defineComponent({
         <p v-else>Нет доступных операторов для передачи.</p>
         <template #footer><UiButton variant="secondary" @click="transferOpen=false">Отмена</UiButton><UiButton :disabled="!target" @click="transfer">Передать</UiButton></template>
       </UiModal>
-      <UiModal :open="actionOpen" title="Претензия или санкция" @close="actionOpen=false">
+      <UiModal :open="actionOpen" :title="actionForm.kind === 'followup' ? 'Начать дальнейшую работу' : 'Претензия или санкция'" @close="actionOpen=false">
         <p class="small">Клиент: <strong>{{client.name}}</strong> · КЦР {{client.externalId}}</p>
-        <UiSelect v-model="actionForm.kind" :options="[{value:'claim',label:'Претензия'},{value:'sanction',label:'Санкция'}]" label="Вид" />
-        <UiInput v-model="actionForm.number" label="Номер официального письма" required />
-        <UiInput v-model="actionForm.date" type="date" label="Дата официального письма" required />
-        <UiInput v-model="actionForm.status" label="Статус" required />
+        <p class="small">{{ periodLabel(store.reportPeriod) }}</p>
+        <template v-if="actionForm.kind !== 'followup'">
+          <UiSelect v-model="actionForm.kind" :options="actionOptions" label="Вид" />
+          <UiSelect v-if="actionForm.kind === 'sanction'" v-model="actionForm.sanction_type" :options="sanctionOptions" label="Вид санкции" />
+          <UiInput v-model="actionForm.number" label="Номер официального письма" required />
+          <UiInput v-model="actionForm.status" label="Статус" required />
+        </template>
+        <UiInput v-model="actionForm.date" type="date" :label="actionForm.kind === 'followup' ? 'Дата перехода' : 'Дата официального письма'" required />
         <UiInput v-model="actionForm.comment" label="Комментарий" />
-        <template #footer><UiButton variant="secondary" @click="actionOpen=false">Отмена</UiButton><UiButton @click="saveAction">Сохранить запись</UiButton></template>
+        <template #footer><UiButton variant="secondary" @click="actionOpen=false">Отмена</UiButton><UiButton :loading="loading.action" @click="saveAction">Сохранить запись</UiButton></template>
       </UiModal>
 
 

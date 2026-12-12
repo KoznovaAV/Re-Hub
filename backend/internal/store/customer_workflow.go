@@ -111,20 +111,30 @@ func (s *Store) AddToPool(ctx context.Context, ids []string, period string, acto
 	return count, nil
 }
 
+var (
+	ErrFollowupExists    = errors.New("further work already started")
+	ErrClaimExists       = errors.New("claim already exists for this cycle")
+	ErrClaimRequired     = errors.New("a claim is required before further work")
+	ErrActionCycleClosed = errors.New("work cycle is closed")
+)
+
 type ClientAction struct {
-	ID         string    `json:"id"`
-	Kind       string    `json:"kind"`
-	Number     string    `json:"number"`
-	Date       time.Time `json:"date"`
-	Status     string    `json:"status"`
-	Comment    string    `json:"comment"`
-	AuthorID   string    `json:"author_id"`
-	AuthorName string    `json:"author_name"`
+	Period       string    `json:"period_code,omitempty"`
+	CycleKey     string    `json:"cycle_key,omitempty"`
+	SanctionType string    `json:"sanction_type,omitempty"`
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"`
+	Number       string    `json:"number"`
+	Date         time.Time `json:"date"`
+	Status       string    `json:"status"`
+	Comment      string    `json:"comment"`
+	AuthorID     string    `json:"author_id"`
+	AuthorName   string    `json:"author_name"`
 }
 
 func (s *Store) Actions(ctx context.Context, clientID string) ([]ClientAction, error) {
 	rows, err := s.pool.Query(ctx, `SELECT a.id::text,a.kind,a.letter_number,a.letter_date,a.status,a.comment,a.author_id::text,
-		COALESCE(NULLIF(u.display_name,''),u.username) FROM client_actions a JOIN users u ON u.id=a.author_id
+		COALESCE(NULLIF(u.display_name,''),u.username), COALESCE(a.period_code,''), COALESCE(a.cycle_key,''), COALESCE(a.sanction_type,'') FROM client_actions a JOIN users u ON u.id=a.author_id
 		WHERE a.client_id=$1::uuid ORDER BY a.letter_date DESC,a.created_at DESC`, clientID)
 	if err != nil {
 		return nil, err
@@ -133,7 +143,7 @@ func (s *Store) Actions(ctx context.Context, clientID string) ([]ClientAction, e
 	out := []ClientAction{}
 	for rows.Next() {
 		var a ClientAction
-		if err = rows.Scan(&a.ID, &a.Kind, &a.Number, &a.Date, &a.Status, &a.Comment, &a.AuthorID, &a.AuthorName); err != nil {
+		if err = rows.Scan(&a.ID, &a.Kind, &a.Number, &a.Date, &a.Status, &a.Comment, &a.AuthorID, &a.AuthorName, &a.Period, &a.CycleKey, &a.SanctionType); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -142,7 +152,14 @@ func (s *Store) Actions(ctx context.Context, clientID string) ([]ClientAction, e
 }
 
 func (s *Store) AddAction(ctx context.Context, externalID, actor string, a ClientAction) (*ClientAction, error) {
-	if (a.Kind != "claim" && a.Kind != "sanction") || strings.TrimSpace(a.Number) == "" || a.Date.IsZero() || strings.TrimSpace(a.Status) == "" {
+	if a.Kind == "followup" {
+		a.Number = ""
+		a.Status = "Дальнейшая работа"
+	}
+	if (a.Kind != "claim" && a.Kind != "sanction" && a.Kind != "followup") || a.Date.IsZero() ||
+		(a.Kind != "followup" && (strings.TrimSpace(a.Number) == "" || strings.TrimSpace(a.Status) == "")) ||
+		(a.Kind == "sanction" && a.SanctionType != "fine" && a.SanctionType != "certificate_revocation" && !(a.SanctionType == "" && a.Period == "")) ||
+		(a.Kind != "sanction" && a.SanctionType != "") {
 		return nil, ErrInvalidEvent
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -159,11 +176,84 @@ func (s *Store) AddAction(ctx context.Context, externalID, actor string, a Clien
 	if err != nil {
 		return nil, err
 	}
-	err = tx.QueryRow(ctx, `INSERT INTO client_actions(client_id,kind,letter_number,letter_date,status,comment,author_id) VALUES($1::uuid,$2,$3,$4,$5,$6,$7::uuid) RETURNING id::text`, clientID, a.Kind, a.Number, a.Date, a.Status, a.Comment, actor).Scan(&a.ID)
+	if a.Period == "" {
+		err = tx.QueryRow(ctx, `SELECT label FROM report_periods
+			ORDER BY EXISTS(SELECT 1 FROM slices WHERE period_id=report_periods.id) DESC, year DESC, quarter DESC LIMIT 1`).Scan(&a.Period)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var periodExists bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM report_periods WHERE label=$1)", a.Period).Scan(&periodExists); err != nil {
+		return nil, err
+	}
+	if !periodExists {
+		return nil, ErrInvalidEvent
+	}
+	closed, err := cycleIsClosed(ctx, tx, clientID, a.Period)
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO client_events(client_id,event_type,event_date,comment,author_id) VALUES($1::uuid,'claim',$2,$3,$4::uuid)`, clientID, a.Date, a.Kind+" № "+a.Number+": "+a.Status+". "+a.Comment, actor)
+	if closed {
+		return nil, ErrActionCycleClosed
+	}
+	err = tx.QueryRow(ctx, `SELECT COALESCE((
+		SELECT id::text FROM client_events WHERE client_id=$1::uuid AND period_code=$2
+			AND event_type='system' AND result IN ('cycle_completed','cycle_reopened')
+		ORDER BY created_at DESC, id DESC LIMIT 1), 'initial')`, clientID, a.Period).Scan(&a.CycleKey)
+	if err != nil {
+		return nil, err
+	}
+	var claimExists bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM client_actions
+		WHERE client_id=$1::uuid AND period_code=$2 AND cycle_key=$3 AND kind='claim')`,
+		clientID, a.Period, a.CycleKey).Scan(&claimExists)
+	if err != nil {
+		return nil, err
+	}
+	if a.Kind == "claim" && claimExists {
+		return nil, ErrClaimExists
+	}
+	if a.Kind == "followup" && !claimExists {
+		return nil, ErrClaimRequired
+	}
+	if a.Kind == "followup" {
+		var exists bool
+		err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM client_actions
+			WHERE client_id=$1::uuid AND period_code=$2 AND cycle_key=$3 AND kind='followup')`,
+			clientID, a.Period, a.CycleKey).Scan(&exists)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, ErrFollowupExists
+		}
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO client_actions
+		(client_id,kind,letter_number,letter_date,status,comment,author_id,period_code,cycle_key,sanction_type)
+		VALUES($1::uuid,$2,$3,$4,$5,$6,$7::uuid,$8,$9,NULLIF($10,'')) RETURNING id::text`,
+		clientID, a.Kind, a.Number, a.Date, a.Status, a.Comment, actor, a.Period, a.CycleKey, a.SanctionType).Scan(&a.ID)
+	if err != nil {
+		return nil, err
+	}
+	title := a.Status
+	if a.Kind != "followup" {
+		names := map[string]string{"fine": "Штраф", "certificate_revocation": "Отзыв сертификатов"}
+		name := "Претензия"
+		if a.Kind == "sanction" {
+			name = names[a.SanctionType]
+			if name == "" {
+				name = "Санкция"
+			}
+		}
+		title = name + " № " + a.Number + " · " + a.Status
+	}
+	if a.Comment != "" {
+		title += " · " + a.Comment
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO client_events
+		(client_id,event_type,event_date,comment,author_id,period_code) VALUES($1::uuid,'claim',$2,$3,$4::uuid,$5)`,
+		clientID, a.Date, title, actor, a.Period)
 	if err != nil {
 		return nil, err
 	}
