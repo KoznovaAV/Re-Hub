@@ -2,7 +2,7 @@
 
 | Тема | Где посмотреть |
 |---|---|
-| Локальный запуск и проверка | [README](../README.md), [сценарий показа](scenarios/sprint5-demo.md) |
+| Локальный запуск и проверка | [запуск на Windows, macOS и Linux](../README.md#запуск), [техническая проверка](../README.md#техническая-проверка), [сценарий показа](scenarios/sprint5-demo.md) |
 | Состав MVP и бэклог | [Состояние MVP](mvp-status.md), [закрытые задачи и исполнители](closed-issues.md) |
 | Архитектура | [Компоненты и путь данных](architecture/components.md), [граница записи](architecture/ownership.md), [OpenAPI](../backend/contracts/openapi.yaml), [JSON-схемы](../contracts/) |
 | XLSX, периоды и ошибки | [Контракт данных](data/ReHub_common_data_contract.md), [правила импорта](data/T-02_import_and_period_rules.md), [профиль октябрьского XLSX](data/customer-october-xlsx.md) |
