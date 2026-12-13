@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	ErrStalePreview  = errors.New("snapshot preview is stale")
-	ErrEmptyImport   = errors.New("no valid rows to import")
-	ErrPartialImport = errors.New("partial import requires consent")
+	ErrSnapshotDateExists = errors.New("snapshot already exists for a period on this date")
+	ErrStalePreview       = errors.New("snapshot preview is stale")
+	ErrEmptyImport        = errors.New("no valid rows to import")
+	ErrPartialImport      = errors.New("partial import requires consent")
 )
 
 type SnapshotCommit struct {
@@ -25,6 +26,19 @@ type SnapshotCommit struct {
 func lockImports(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(72634801)")
 	return err
+}
+
+func ensureSnapshotDateAvailable(ctx context.Context, tx pgx.Tx, scope []string, date time.Time) error {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM slices s JOIN report_periods p ON p.id=s.period_id
+		WHERE s.slice_date=$1 AND p.label=ANY($2))`, date, scope).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrSnapshotDateExists
+	}
+	return nil
 }
 
 func snapshotPreviewToken(ctx context.Context, tx pgx.Tx, fingerprint string) (string, error) {
@@ -43,6 +57,9 @@ func (s *Store) PreviewSnapshot(ctx context.Context, scope []string, date time.T
 	}
 	defer tx.Rollback(ctx)
 	if err := lockImports(ctx, tx); err != nil {
+		return nil, nil, "", err
+	}
+	if err := ensureSnapshotDateAvailable(ctx, tx, scope, date); err != nil {
 		return nil, nil, "", err
 	}
 	valid, problems, err := validateSnapshot(ctx, tx, scope, date, rows, parserErrors)

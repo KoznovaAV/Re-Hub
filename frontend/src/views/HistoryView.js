@@ -1,5 +1,5 @@
 import { computed, defineComponent } from "vue";
-import { clientMetrics, formatDate, store } from "../mock/data.js";
+import { clientMetrics, formatDate, reportPeriodOptions, selectReportPeriod, store } from "../mock/data.js";
 import { badgeToneFor } from '../composables/debt-status.mjs';
 import UiCard from "../components/UiCard.js";
 import UiStat from "../components/UiStat.js";
@@ -7,30 +7,32 @@ import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
 import UiEmpty from "../components/UiEmpty.js";
 
-import { periodSeries } from '../composables/period-summary.js';
-import PeriodChart from '../components/PeriodChart.js';
+import { snapshotSeries } from '../composables/period-summary.js';
+import UiSelect from "../components/UiSelect.js";
 import TablePager, { useTablePage } from '../components/TablePager.js';
 
 export default defineComponent({
   name: "HistoryView",
-  components: { PeriodChart, TablePager, UiCard, UiStat, UiBadge, UiButton, UiEmpty },
+  components: { UiSelect, TablePager, UiCard, UiStat, UiBadge, UiButton, UiEmpty },
   props: { clients: { type: Array, required: true } },
   emits: ["open-client", "navigate"],
   setup(props) {
-    const slices = computed(() => periodSeries(props.clients));
-
-    const latest = computed(() => slices.value[slices.value.length - 1] ?? null);
-    const previous = computed(() => slices.value[slices.value.length - 2] ?? null);
-    const totalDelta = computed(() => (latest.value && previous.value ? latest.value.unsent - previous.value.unsent : null));
+    const period = computed({ get: () => store.reportPeriod, set: selectReportPeriod });
+    const options = computed(reportPeriodOptions);
+    const slices = computed(() => snapshotSeries(props.clients, period.value, store.snapshots));
+    const latest = computed(() => slices.value.at(-1) ?? null);
+    const previous = computed(() => slices.value.at(-2) ?? null);
+    const totalDelta = computed(() => latest.value?.delta ?? null);
 
     const changes = computed(() =>
       props.clients
-        .map((client) => ({ client, metrics: clientMetrics(client) }))
-        .filter(({ metrics }) => metrics.delta != null)
+        .map(client => ({ client, metrics: clientMetrics(client, period.value) }))
+        .filter(({ metrics }) => metrics.delta != null && metrics.delta !== 0 &&
+          metrics.previous?.date === previous.value?.date && metrics.last?.date === latest.value?.date)
         .sort((a, b) => Math.abs(b.metrics.delta) - Math.abs(a.metrics.delta)),
     );
 
-    return { ...useTablePage(changes), store, slices, latest, previous, totalDelta, changes, formatDate, badgeToneFor };
+    return { ...useTablePage(changes, [period]), store, period, options, slices, latest, previous, totalDelta, changes, formatDate, badgeToneFor };
   },
   template: `
     <div class="page">
@@ -42,7 +44,10 @@ export default defineComponent({
           </div>
           <p class="page__subtitle">Загруженные срезы, динамика передачи документов и изменения по клиентам.</p>
         </div>
-        <UiButton variant="secondary" @click="$emit('navigate', 'dashboard')">На главную</UiButton>
+        <div class="head-actions">
+          <UiSelect v-model="period" :options="options" label="Период документов" />
+          <UiButton variant="secondary" @click="$emit('navigate', 'dashboard')">На главную</UiButton>
+        </div>
       </div>
 
       <div class="grid grid--3 section">
@@ -50,49 +55,50 @@ export default defineComponent({
         <UiStat
           label="Изменение к прошлому"
           :value="totalDelta == null ? '—' : (totalDelta > 0 ? '+' : '') + totalDelta"
-          hint="Минус — долг уменьшился"
+          hint="По клиентам в обоих срезах"
           :tone="totalDelta > 0 ? 'danger' : totalDelta < 0 ? 'success' : ''"
         />
-        <UiStat label="Клиентов с изменениями" :value="changes.length" hint="Есть предыдущий срез" tone="accent" />
+        <UiStat label="Клиентов с изменениями" :value="changes.length" hint="По клиентам в обоих срезах" tone="accent" />
       </div>
 
-      <div class="grid grid--2 section">
-        <PeriodChart :series="slices" />
-
-        <UiCard title="Сравнение срезов" subtitle="Текущий и предыдущий">
-          <div v-if="latest && previous" class="stack">
+      <div class="section">
+        <UiCard title="Сравнение срезов" subtitle="Два последних среза выбранного периода">
+          <div v-if="latest && previous && latest.comparable" class="stack">
             <div class="compare">
               <div>
-                <div class="compare__label">{{ previous.label }}</div>
-                <div class="compare__value">{{ previous.unsent }}</div>
+                <div class="compare__label">{{ formatDate(previous.date) }}</div>
+                <div class="compare__value">{{ latest.before }}</div>
               </div>
               <div class="compare__arrow">→</div>
               <div>
-                <div class="compare__label">{{ latest.label }}</div>
-                <div class="compare__value">{{ latest.unsent }}</div>
+                <div class="compare__label">{{ formatDate(latest.date) }}</div>
+                <div class="compare__value">{{ latest.after }}</div>
               </div>
               <div class="compare__delta" :class="totalDelta < 0 ? 'change--good' : totalDelta > 0 ? 'change--bad' : ''">
                 {{ totalDelta > 0 ? '+' : '' }}{{ totalDelta }}
               </div>
             </div>
             <div class="kv">
-              <div class="kv__key">Клиентов в срезе</div><div class="kv__value">{{ latest.clients }}</div>
+              <div class="kv__key">Клиентов в обоих срезах</div><div class="kv__value">{{ latest.comparable }}</div>
+              <div class="kv__key">Клиентов в последнем срезе</div><div class="kv__value">{{ latest.clients }}</div>
               <div class="kv__key">План документов</div><div class="kv__value">{{ latest.plan }}</div>
               <div class="kv__key">Доля долга</div><div class="kv__value">{{ latest.share == null ? '—' : latest.share + '%' }}</div>
               <div class="kv__key">Дата среза</div><div class="kv__value">{{ formatDate(latest.date) }}</div>
             </div>
           </div>
-          <UiEmpty v-else icon="▤" title="Недостаточно данных" text="Нужно минимум два среза." />
+          <UiEmpty v-else icon="▤" title="Недостаточно данных"
+            :text="previous ? 'В двух последних срезах нет общих клиентов.' : 'Нужны два среза за выбранный период.'" />
         </UiCard>
       </div>
 
-      <UiCard class="section" title="Загруженные срезы" subtitle="История импорта">
+      <UiCard class="section" title="Загруженные срезы" subtitle="За выбранный период">
         <div class="table-wrap">
           <table class="table table--wide table--compact">
             <thead>
-              <tr><th>Период</th><th>Дата</th><th>Клиентов</th><th>План</th><th>Не передано</th><th>Доля долга</th><th>Изменение</th></tr>
+              <tr><th>Период</th><th>Дата</th><th>Клиентов</th><th>План</th><th>Не передано</th><th>Доля долга</th><th>Изменение по общим клиентам</th></tr>
             </thead>
             <tbody>
+              <tr v-if="!slices.length"><td colspan="7"><UiEmpty title="Срезов за выбранный период нет" /></td></tr>
               <tr v-for="item in slices" :key="item.code">
                 <td class="table__primary">{{ item.label }}</td>
                 <td>{{ formatDate(item.date) }}</td>
@@ -131,7 +137,7 @@ export default defineComponent({
                 <td class="text-right"><UiButton size="sm" variant="secondary" @click.stop="$emit('open-client', row.client.id)">Открыть</UiButton></td>
               </tr>
               <tr v-if="!changes.length">
-                <td colspan="6"><UiEmpty icon="▤" title="Нет данных для сравнения" text="Загрузите минимум два среза." /></td>
+                <td colspan="6"><UiEmpty icon="▤" title="Нет данных для сравнения" text="Здесь появятся клиенты с изменениями между двумя последними срезами периода." /></td>
               </tr>
             </tbody>
           </table>

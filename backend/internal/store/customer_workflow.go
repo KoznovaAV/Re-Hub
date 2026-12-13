@@ -59,14 +59,28 @@ func (s *Store) Transfer(ctx context.Context, externalID, actor, target string) 
 	if err != nil {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO client_events(client_id,event_type,event_date,comment,author_id) VALUES($1::uuid,'system',CURRENT_DATE,$2,$3::uuid)`, id, "Ответственный: "+owner+" -> "+target, actor)
+	result := "assignment_released"
+	if target != "" {
+		result = "assignment_transferred"
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO client_events(client_id,event_type,event_date,result,comment,author_id)
+		SELECT $1::uuid,'system',CURRENT_DATE,$2,
+			'Ответственный: ' || COALESCE(NULLIF(old_owner.display_name,''),old_owner.username)
+			|| ' → ' || COALESCE(NULLIF(new_owner.display_name,''),new_owner.username,'Свободен'), old_owner.id
+		FROM users old_owner LEFT JOIN users new_owner ON new_owner.id=$4::uuid
+		WHERE old_owner.id=$3::uuid`, id, result, actor, assigned)
+	if err != nil {
+		return nil, err
+	}
+	client, err := getClient(ctx, tx, externalID)
 	if err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetClient(ctx, externalID)
+	return client, nil
 }
 
 func (s *Store) AddToPool(ctx context.Context, ids []string, period string, actor string) (int, error) {

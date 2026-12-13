@@ -10,7 +10,7 @@ export default {
     const fields = computed(() => snapshot.value
       ? [{ key:'externalId', label:'ID клиента *' }, { key:'total', label:'Всего документов' }, { key:'unsent', label:'Не передано *' }]
       : [{ key:'externalId', label:'ID клиента *' }, { key:'name', label:'Название' }, { key:'contact', label:'Контакты' },
-          { key:'tags', label:'Теги' }, { key:'excluded', label:'Исключён из обзвона' }, { key:'inactive', label:'Недействующий' }]);
+          { key:'joinedOn', label:'Дата подключения' }, { key:'tags', label:'Теги' }, { key:'excluded', label:'Исключён из обзвона' }, { key:'inactive', label:'Недействующий' }]);
     const update = (key, value) => emit('update:layout', { ...props.layout, [key]: value });
     return { snapshot, fields, update };
   },

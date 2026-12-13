@@ -1,8 +1,8 @@
 import BrandMark from './components/BrandMark.js';
 import ThemeButton from './components/ThemeButton.js';
 import {reloadWorkspace,request} from "./composables/live-api.js";
-import { computed, defineComponent, ref } from "vue";
-import { accountDetails, store, users } from "./mock/data.js";
+import { computed, defineComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { accountDetails, defaultReportPeriod, periods, selectReportPeriod, store, users } from "./mock/data.js";
 import { pushToast, dismissToast, toasts } from "./composables/useToast.js";
 import AppSidebar from "./components/AppSidebar.js";
 import AppTopbar from "./components/AppTopbar.js";
@@ -14,6 +14,9 @@ import HistoryView from "./views/HistoryView.js";
 import ClientCardView from "./views/ClientCardView.js";
 import ImportView from "./views/ImportView.js";
 import OperatorsView from "./views/OperatorsView.js";
+
+const mainSections = ['dashboard', 'clients', 'work', 'history', 'import', 'operators'];
+const listSections = ['dashboard', 'clients', 'work', 'history'];
 
 export default defineComponent({
   name: "App",
@@ -38,6 +41,52 @@ export default defineComponent({
     const archiveGroup = ref("all");
     const workTab = ref("");
 
+    function allowedView(page) {
+      if (page === 'client') return page;
+      return isAdmin.value && mainSections.includes(page) ? page : isAdmin.value ? 'dashboard' : 'work';
+    }
+
+    function restoreRoute() {
+      const [path, query] = window.location.hash.slice(1).split('?', 2);
+      const [page, id] = path.split('/');
+      const params = new URLSearchParams(query);
+      const defaultView = isAdmin.value ? 'dashboard' : 'work';
+      view.value = allowedView(page === 'client' && !id ? defaultView : page);
+      selectedId.value = view.value === 'client' ? id : '';
+      lastList.value = listSections.includes(view.value) ? view.value :
+        allowedView(params.get('from') || (isAdmin.value ? 'clients' : 'work'));
+      const documents = params.get('documents');
+      const queue = params.get('queue');
+      archiveGroup.value = ['waiting', 'overdue', 'received'].includes(documents) ? documents : 'all';
+      workTab.value = ['mine', 'work', 'due', 'free', 'completed'].includes(queue) && !(queue === 'mine' && isAdmin.value) ? queue : '';
+      const period = params.get('period');
+      if (period) selectReportPeriod(period);
+      else if (store.live) {
+        store.explicitReportPeriod = false;
+        store.reportPeriod = defaultReportPeriod(periods, store.periodDates);
+      }
+    }
+
+    function saveRoute(replace = false) {
+      const params = new URLSearchParams();
+      if (store.explicitReportPeriod && store.reportPeriod) params.set('period', store.reportPeriod);
+      if (view.value === 'client') params.set('from', lastList.value);
+      if (archiveGroup.value !== 'all' && ['clients', 'client'].includes(view.value)) params.set('documents', archiveGroup.value);
+      if (workTab.value && ['work', 'client'].includes(view.value)) params.set('queue', workTab.value);
+      const path = view.value === 'client' ? 'client/' + selectedId.value : view.value;
+      const hash = '#' + path + (params.size ? '?' + params : '');
+      if (hash !== window.location.hash) {
+        window.history[replace ? 'replaceState' : 'pushState'](null, '', hash);
+      }
+    }
+
+    restoreRoute();
+    onMounted(() => window.addEventListener('popstate', restoreRoute));
+    onBeforeUnmount(() => window.removeEventListener('popstate', restoreRoute));
+    watch([() => store.reportPeriod, workTab, archiveGroup], () => {
+      if (!store.initialLoad && window.location.hash) saveRoute(true);
+    });
+
     function scrollTop() {
       window.scrollTo({top:0, behavior:'instant'});
     }
@@ -57,16 +106,18 @@ export default defineComponent({
         pushToast("Нет доступа", "Импорт доступен только администратору.", "warning");
         return;
       }
-      if (["dashboard", "clients", "work", "history"].includes(next)) lastList.value = next;
+      if (listSections.includes(next)) lastList.value = next;
       if (next === "clients" && group) archiveGroup.value = group;
       view.value = next;
       if (next !== "client") selectedId.value = "";
+      saveRoute();
       scrollTop();
     }
 
     function openClient(id) {
       selectedId.value = id;
       view.value = "client";
+      saveRoute();
       scrollTop();
     }
 
@@ -78,7 +129,7 @@ export default defineComponent({
       lastList.value = value === "admin" ? "clients" : "work";
       view.value = value === "admin" ? "dashboard" : "work";
       selectedId.value = "";
-      if (value !== "admin" && view.value === "import") view.value = "dashboard";
+      saveRoute(true);
       pushToast("Пользователь переключён", `Текущая роль: ${users[value].name}.`, "info");
     }
 
@@ -94,6 +145,7 @@ export default defineComponent({
       sessionError.value = "";
       try {
         await request(path, { method: "POST", body });
+        if (path === "/session/logout") window.history.replaceState(null, '', window.location.pathname);
         window.location.reload();
       } catch (error) {
         sessionError.value = error.message;
@@ -171,6 +223,10 @@ export default defineComponent({
           @navigate="navigate"
         />
         <p v-if="sessionError" role="alert">{{ sessionError }}</p>
+        <div v-if="store.workspaceSyncError" class="load-notice" role="status">
+          Изменение сохранено. Чтобы увидеть результат, обновите данные.
+          <button class="btn btn--secondary btn--sm" :disabled="store.loading" @click="loadInitial">Обновить данные</button>
+        </div>
         <p v-if="store.loading && !store.initialLoad" class="load-notice" role="status">Обновляем данные…</p>
         <div v-if="store.initialLoad" class="page" role="status">Загружаем рабочее пространство…</div>
         <section v-else-if="store.workspaceError" class="page" role="alert"><h2>Не удалось загрузить данные</h2><p>{{store.workspaceError}}</p><button class="btn btn--secondary" @click="loadInitial">Повторить загрузку</button></section>

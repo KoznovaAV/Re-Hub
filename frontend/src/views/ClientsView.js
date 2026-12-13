@@ -1,6 +1,6 @@
 import { badgeToneFor } from '../composables/debt-status.mjs';
 import DistributeClients from './DistributeClients.js';
-import { reloadWorkspace } from '../composables/live-api.js';
+import { syncCommittedChange } from '../composables/live-api.js';
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import {clientTypeOptions,clientTypeText} from "../composables/client-types.mjs";
 import { visibleSelection, csvCell } from "../composables/call-list.mjs";
@@ -8,7 +8,7 @@ import { computed, defineComponent, reactive, ref, watch } from "vue";
 import { useClientFilters } from "../composables/useClientFilters.js";
 import { addToPool, takeClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
-import { archiveGroups, formatDate, meterClass, periods,store,periodLabel, accountDetails } from "../mock/data.js";
+import { archiveGroups, formatDate, meterClass, reportPeriodOptions,store,periodLabel, accountDetails } from "../mock/data.js";
 import UiCard from "../components/UiCard.js";
 import UiBadge from "../components/UiBadge.js";
 import UiButton from "../components/UiButton.js";
@@ -42,7 +42,7 @@ export default defineComponent({
     const loading = reactive({});
     watch(filters.filtered, rows => { selected.value = visibleSelection(selected.value, rows); });
     const sliceDate=computed(()=>store.periodDates[filters.period.value]??props.clients.flatMap(c=>c.history).filter(h=>h.period===filters.period.value).map(h=>h.date).filter(Boolean).sort().at(-1)??null);
-    const periodOptions = computed(() => periods.map(p => ({value:p.code,label:p.label})));
+    const periodOptions = computed(reportPeriodOptions);
     const callOptions = [{value:"all",label:"Все звонки"},{value:"none",label:"Не звонили в периоде"},{value:"called",label:"Звонили в периоде"}];
     function exportList() {
       const rows = [["Код КЦР","Клиент","Период","Не передано","Звонков"],...filters.filtered.value.map(({client,metrics,calls}) => [client.externalId,client.name,filters.period.value,metrics.missing ? "Нет среза" : metrics.unsent,calls.count])];
@@ -100,7 +100,7 @@ export default defineComponent({
       const result = await addToPool(selected.value,props.actor);
       pooling.value=false;
       if (result.ok) {
-        pushToast("Добавлено в пул", `${result.changed} клиентов доступны для обзвона.`);
+        pushToast("Добавлено в пул", `Клиентов добавлено: ${result.changed}.`);
         selected.value = [];
       }else pushToast("Не удалось добавить в пул",result.message,"error");
     }
@@ -117,11 +117,7 @@ export default defineComponent({
       distribution.value = null;
       selected.value = [];
       pushToast("Клиенты распределены", `Назначено клиентов: ${count}.`);
-      try {
-        await reloadWorkspace();
-      } catch (error) {
-        pushToast("Не удалось обновить список", error.message, "error");
-      }
+      await syncCommittedChange();
     }
 
 

@@ -18,7 +18,7 @@ import os
 import secrets
 import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
@@ -154,14 +154,26 @@ def upload(api: Api, endpoint: str, workbook: Path, context: str,
                     expected=expected)
 
 
-def prepare(prefix: str, count: int = 30):
+def prepare(prefix: str, count: int = 30, *, after: date | None = None):
     temp = TemporaryDirectory()
     root = Path(temp.name)
     generate(root, count, 42)
-    # Уникальный диапазон ID делает повторный QA-прогон независимым от
-    # назначений и пула предыдущего прогона на той же базе.
+    # QA использует отдельные коды и даты для каждого сценария.
     rewrite_ids(root, prefix, secrets.randbelow(90_000))
+    if after is not None:
+        for index in (1, 2):
+            context = root / f"snapshot_{index}.context.json"
+            settings = json.loads(read_text(context))
+            settings["snapshot_date"] = (after + timedelta(days=index)).isoformat()
+            context.write_text(json.dumps(settings, ensure_ascii=False), encoding="utf-8")
     return temp, root
+
+
+def latest_snapshot_date(api: Api):
+    _, result = api.call("GET", "/api/v1/slices?limit=1")
+    if not result["data"]:
+        return date(2026, 9, 28)
+    return date.fromisoformat(result["data"][0]["slice_date"][:10])
 
 
 def import_clients(api: Api, root: Path, expected=201):
@@ -176,7 +188,7 @@ def import_snapshot(api: Api, root: Path, name: str, expected=201, accept_partia
 
 
 def q01(admin: Api, operator: Api, second_operator: Api):
-    temp, root = prepare("QAA")
+    temp, root = prepare("QAA", after=latest_snapshot_date(admin))
     try:
         _, clients = import_clients(admin, root)
         counters = clients["data"]["counters"]
@@ -188,7 +200,6 @@ def q01(admin: Api, operator: Api, second_operator: Api):
         _, snapshot = import_snapshot(admin, root, "snapshot_1")
         expect(snapshot["data"]["counters"]["rows_ok"] > 0,
                f"snapshot import counters: {snapshot['data']['counters']}")
-        import_snapshot(admin, root, "snapshot_2")
         import_snapshot(operator, root, "snapshot_1", expected=403)
 
         _, preview = upload(admin, "/api/v1/slices?preview=true",
@@ -196,6 +207,7 @@ def q01(admin: Api, operator: Api, second_operator: Api):
                             expected=200)
         preview_ids = {row["externalId"] for row in preview["rows"]
                        if row["externalId"].startswith("QAA")}
+        import_snapshot(admin, root, "snapshot_2")
         _, call_list = admin.call("GET", f"/api/v1/call-list?period={PERIOD}")
         expect(call_list["data"], "administrator call list is empty")
         operator.call("GET", f"/api/v1/call-list?period={PERIOD}", expected=403)
@@ -277,7 +289,7 @@ def error_csv(errors):
 
 
 def q02(admin: Api, operator: Api):
-    temp, root = prepare("QBA")
+    temp, root = prepare("QBA", after=latest_snapshot_date(admin))
     try:
         import_clients(admin, root)
         path = root / "snapshot_2.xlsx"
@@ -359,11 +371,10 @@ def q02(admin: Api, operator: Api):
 
 
 def q04(admin: Api, operator: Api):
-    temp, root = prepare("QCA")
+    temp, root = prepare("QCA", after=latest_snapshot_date(admin))
     try:
         import_clients(admin, root)
         import_snapshot(admin, root, "snapshot_1")
-        import_snapshot(admin, root, "snapshot_2")
 
         admin.call("GET", "/api/v1/call-list?period=UNKNOWN", expected=422)
         for query in ("min_unsent=-1", "min_share=NaN", "contacted=maybe"):
@@ -375,6 +386,7 @@ def q04(admin: Api, operator: Api):
                             expected=200)
         preview_ids = {row["externalId"] for row in preview["rows"]
                        if row["externalId"].startswith("QCA")}
+        import_snapshot(admin, root, "snapshot_2")
         _, call_list = admin.call(
             "GET", f"/api/v1/call-list?period={PERIOD}&min_unsent=0&min_share=0&contacted=no")
         expect(call_list["data"], "filtered call list is empty")

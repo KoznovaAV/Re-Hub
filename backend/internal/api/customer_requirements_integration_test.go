@@ -79,6 +79,21 @@ func TestCustomerRequirementsPersistThroughAPI(t *testing.T) {
 		}
 		return result
 	}
+	if _, err := data.SaveSnapshot(ctx, "customer-requirements-test", "customer_october_tabs_v1", []string{"2026Q2"},
+		date("2026-11-26"), demoAdminID, 1, []store.ParsedRow{{ExternalID: codes[0], PeriodCode: "2026Q2", TotalDocs: &total}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Latest is resolved within the requested period even when Q3 also has data.
+	for _, code := range []string{codes[0], codes[1]} {
+		result := request("GET", "/clients?period=2026Q2&external_id="+code, demoAdminID, "admin", "", 200)
+		client := result["data"].([]any)[0].(map[string]any)
+		if client["missing"] != (code == codes[1]) {
+			t.Fatalf("wrong Q2 missing marker for %s: %v", code, client)
+		}
+	}
+	if _, err := pool.Exec(ctx, "DELETE FROM slices WHERE file_name='customer-requirements-test' AND period_id=(SELECT id FROM report_periods WHERE label='2026Q2')"); err != nil {
+		t.Fatal(err)
+	}
 	// Candidate list is independent from membership in the operator pool.
 	list := request("GET", "/call-list?period=2026Q3", demoAdminID, "admin", "", 200)
 	found := map[string]bool{}

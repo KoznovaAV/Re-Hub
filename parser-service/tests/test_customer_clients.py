@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -67,6 +68,19 @@ class CustomerClientsTest(unittest.TestCase):
             "contact_details": "Петров",
             "tags": [],
         })
+
+    def test_imports_join_date_and_rejects_an_invalid_calendar_date(self):
+        self.make_fixture([
+            ["AAA00001", None, None, None, None, None, date(2026, 10, 12)],
+            ["AAA00002", None, None, None, None, None, "2026-02-29"],
+            ["AAA00003", None, None, None, None, None, "2026-10-13"],
+        ], HEADERS + ["Дата подключения"])
+        parsed = parse_file(self.file, self.context)
+        self.assertEqual(
+            [row["data"]["joined_on"] for row in parsed["rows"]],
+            ["2026-10-12", "2026-10-13"],
+        )
+        self.assertEqual([problem["code"] for problem in parsed["errors"]], ["INVALID_JOINED_ON"])
 
     def test_row_errors_for_bad_keys_tags_and_formulas(self):
         self.make_fixture([

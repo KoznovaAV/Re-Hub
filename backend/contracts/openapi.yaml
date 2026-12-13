@@ -282,7 +282,7 @@ paths:
                   example: '2026-10-20'
                 period_scope:
                   type: string
-                  description: Коды периодов через запятую; по умолчанию Y2025,2026Q1,2026Q2,2026Q3
+                  description: Коды периодов через запятую. В стандартном профиле по умолчанию определяются по именам вкладок.
                 context:
                   type: string
                   description: JSON ImportContext v1. Профиль explicit_columns_v1 принимает один лист и один период.
@@ -310,7 +310,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: PREVIEW_STALE. Повторите предпросмотр перед сохранением.
+          description: PREVIEW_STALE требует повторного предпросмотра. SNAPSHOT_DATE_EXISTS означает, что дата занята хотя бы в одном периоде файла.
           content:
             application/json:
               schema:
@@ -553,6 +553,44 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
       description: XLSX до 25 МиБ. preview=true возвращает проверенные строки без записи. Для записи файл отправляется
         повторно. После сохранения ошибки доступны как CSV по import_id.
+  /imports:
+    get:
+      summary: История сохранённых импортов для администратора
+      parameters:
+      - name: limit
+        in: query
+        schema: {type: integer, minimum: 1, maximum: 1000}
+      - name: offset
+        in: query
+        schema: {type: integer, minimum: 0}
+      responses:
+        '200':
+          description: Страница импортов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string, format: uuid}
+                        kind: {type: string, enum: [clients, snapshot]}
+                        file_name: {type: string}
+                        period_scope: {type: array, items: {type: string}}
+                        created_at: {type: string, format: date-time}
+                        rows_ok: {type: integer}
+                        rows_errors: {type: integer}
+                  meta:
+                    type: object
+                    properties:
+                      total: {type: integer}
+                      limit: {type: integer}
+                      offset: {type: integer}
+        '403': {description: Только для администратора}
   /imports/{id}/errors.csv:
     get:
       tags:
@@ -929,6 +967,7 @@ paths:
     get:
       tags:
       - Workflow
+      deprecated: true
       summary: Получить явно назначенные повторные звонки текущего оператора
       responses:
         '200':
@@ -961,7 +1000,7 @@ paths:
       tags:
       - Clients
       summary: Страница доступных клиентов с историей срезов, событий и официальных писем
-      description: Оператор получает только пул и назначенных клиентов. Параметры limit (до 1000), offset.
+      description: Оператор получает только пул и назначенных клиентов. Параметры limit (до 1000), offset и external_id (один точный код).
       responses:
         '200':
           description: data

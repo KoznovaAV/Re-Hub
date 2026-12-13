@@ -49,6 +49,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/pool", s.addToPool)
 	mux.HandleFunc("POST /api/v1/pool/distribute", s.distributePool)
 	mux.HandleFunc("POST /api/v1/clients/import", s.importClients)
+	mux.HandleFunc("GET /api/v1/imports", s.listImportJobs)
 	mux.HandleFunc("GET /api/v1/imports/{id}/errors.csv", s.downloadImportErrorsCSV)
 	mux.HandleFunc("GET /api/v1/call-list", s.callList)
 	mux.HandleFunc("GET /api/v1/today", s.today)
@@ -187,9 +188,11 @@ func (s *Server) listClients(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "DB_ERROR", "Could not load clients")
 		return
 	}
-	if latest, err := s.store.LatestPeriod(r.Context()); err == nil {
-		for i := range clients {
-			s.store.MarkMissing(&clients[i], latest)
+	if filters.PeriodCode == "" {
+		if latest, err := s.store.LatestPeriod(r.Context()); err == nil {
+			for i := range clients {
+				s.store.MarkMissing(&clients[i], latest)
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{

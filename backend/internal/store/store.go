@@ -47,15 +47,23 @@ func (s *Store) ListPeriods(ctx context.Context) ([]Period, error) {
 		if err := rows.Scan(&item.ID, &item.Code, &item.Year, &item.Quarter); err != nil {
 			return nil, err
 		}
-		item.Label = item.Code
+		item.Label = fmt.Sprintf("%d год", item.Year)
+		if item.Quarter > 0 {
+			quarters := [...]string{"", "I", "II", "III", "IV"}
+			item.Label = fmt.Sprintf("%s кв. %d", quarters[item.Quarter], item.Year)
+		}
 		periods = append(periods, item)
 	}
 	return periods, rows.Err()
 }
 
 func (s *Store) LatestPeriod(ctx context.Context) (string, error) {
+	return latestPeriod(ctx, s.pool)
+}
+
+func latestPeriod(ctx context.Context, db clientReader) (string, error) {
 	var code string
-	err := s.pool.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT rp.label
 		FROM slices s
 		JOIN report_periods rp ON rp.id = s.period_id
@@ -73,6 +81,11 @@ func (s *Store) ListClients(ctx context.Context, f ListFilters) ([]Client, int, 
 
 type clientListQueryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+type clientReader interface {
+	clientListQueryer
+	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 func listClients(ctx context.Context, db clientListQueryer, f ListFilters) ([]Client, int, error) {
@@ -196,7 +209,7 @@ func listClients(ctx context.Context, db clientListQueryer, f ListFilters) ([]Cl
 			COALESCE((SELECT array_agg(ct.tag ORDER BY ct.tag) FROM client_tags ct WHERE ct.client_id = c.id), '{}'),
 			latest.period_code, latest.slice_date, latest.total_docs, latest.not_sent_docs, COALESCE(latest.inherited,false),
 			prev.period_code, prev.slice_date, prev.total_docs, prev.not_sent_docs, COALESCE(prev.inherited,false),
-			latest.slice_date IS DISTINCT FROM (SELECT max(sd.slice_date) FROM slices sd JOIN report_periods pd ON pd.id=sd.period_id WHERE pd.label=latest.period_code),
+			latest.slice_date IS NULL OR latest.slice_date IS DISTINCT FROM (SELECT max(sd.slice_date) FROM slices sd JOIN report_periods pd ON pd.id=sd.period_id WHERE pd.label=latest.period_code),
  COUNT(*) OVER() AS total
 		FROM clients c
 		LEFT JOIN users u ON u.id = c.assigned_to
@@ -304,31 +317,35 @@ func scanClient(row pgx.Row) (Client, int, error) {
 }
 
 func (s *Store) MarkMissing(client *Client, latestPeriod string) {
+	markMissing(client, latestPeriod)
+}
+
+func markMissing(client *Client, latestPeriod string) {
 	if client == nil {
 		return
 	}
 	client.Missing = client.Missing || client.Active && (latestPeriod == "" || client.Latest == nil || client.Latest.PeriodCode != latestPeriod)
 }
 
-func (s *Store) markMissing(client *Client, latestPeriod string) {
-	s.MarkMissing(client, latestPeriod)
+func (s *Store) GetClient(ctx context.Context, externalID string) (*Client, error) {
+	return getClient(ctx, s.pool, externalID)
 }
 
-func (s *Store) GetClient(ctx context.Context, externalID string) (*Client, error) {
-	clients, _, err := s.ListClients(ctx, ListFilters{ExternalID: externalID, Limit: 1})
+func getClient(ctx context.Context, db clientReader, externalID string) (*Client, error) {
+	clients, _, err := listClients(ctx, db, ListFilters{ExternalID: externalID, Limit: 1})
 	if err != nil {
 		return nil, err
 	}
 	if len(clients) == 0 {
 		return nil, ErrNotFound
 	}
-	latest, err := s.LatestPeriod(ctx)
+	latest, err := latestPeriod(ctx, db)
 	if err != nil {
 		return nil, err
 	}
 	client := &clients[0]
-	s.markMissing(client, latest)
-	history, err := s.History(ctx, client.ID)
+	markMissing(client, latest)
+	history, err := clientHistory(ctx, db, client.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -338,13 +355,17 @@ func (s *Store) GetClient(ctx context.Context, externalID string) (*Client, erro
 		if len(history) > 1 && history[len(history)-2].PeriodCode == client.Latest.PeriodCode {
 			client.Previous = &history[len(history)-2]
 		}
-		s.markMissing(client, latest)
+		markMissing(client, latest)
 	}
 	return client, nil
 }
 
 func (s *Store) History(ctx context.Context, clientID string) ([]Record, error) {
-	rows, err := s.pool.Query(ctx, `
+	return clientHistory(ctx, s.pool, clientID)
+}
+
+func clientHistory(ctx context.Context, db clientListQueryer, clientID string) ([]Record, error) {
+	rows, err := db.Query(ctx, `
 		SELECT rp.label, s.slice_date, sr.total_docs, sr.not_sent_docs, sr.total_source_record_id IS NOT NULL
 		FROM slice_records sr
 		JOIN slices s ON s.id = sr.slice_id
@@ -479,12 +500,18 @@ func (s *Store) AddEvent(ctx context.Context, externalID, userID string, input E
 	if userID != "" {
 		author = userID
 	}
-	var eventID string
+	event := &Event{
+		ClientID: clientID, Type: input.Type, Result: input.Result, Comment: input.Comment,
+		AuthorID: userID, PromisedAt: input.PromisedAt, CallbackOn: input.CallbackOn,
+		PeriodCode: input.PeriodCode, PromiseLabel: input.PromiseLabel,
+	}
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO client_events (client_id, event_type, event_date, result, promised_at, comment, author_id, callback_on, period_code, promise_label)
 		VALUES ($1::uuid, $2, $3::date, NULLIF($4, ''), $5::date, NULLIF($6, ''), $7::uuid, $8::date, NULLIF($9,''),NULLIF($10,''))
-		RETURNING id::text`,
-		clientID, input.Type, date, input.Result, promised, input.Comment, author, callback, input.PeriodCode, input.PromiseLabel).Scan(&eventID); err != nil {
+		RETURNING id::text, event_date, created_at,
+			COALESCE((SELECT COALESCE(NULLIF(display_name,''),username) FROM users WHERE id=$7::uuid),'')`,
+		clientID, input.Type, date, input.Result, promised, input.Comment, author, callback, input.PeriodCode, input.PromiseLabel).
+		Scan(&event.ID, &event.Date, &event.CreatedAt, &event.AuthorName); err != nil {
 		return nil, err
 	}
 
@@ -499,16 +526,7 @@ func (s *Store) AddEvent(ctx context.Context, externalID, userID string, input E
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	events, err := s.Events(ctx, clientID)
-	if err != nil {
-		return nil, err
-	}
-	for _, event := range events {
-		if event.ID == eventID {
-			return &event, nil
-		}
-	}
-	return &Event{ID: eventID}, nil
+	return event, nil
 }
 
 func (s *Store) Take(ctx context.Context, externalID, userID, period string) (*Client, error) {
@@ -554,10 +572,14 @@ func (s *Store) Take(ctx context.Context, externalID, userID, period string) (*C
 		clientID, userID); err != nil {
 		return nil, err
 	}
+	client, err := getClient(ctx, tx, externalID)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetClient(ctx, externalID)
+	return client, nil
 }
 
 func (s *Store) TakeOver(ctx context.Context, externalID, userID string) (*Client, error) {
@@ -587,10 +609,14 @@ func (s *Store) TakeOver(ctx context.Context, externalID, userID string) (*Clien
 		clientID, userID); err != nil {
 		return nil, err
 	}
+	client, err := getClient(ctx, tx, externalID)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return s.GetClient(ctx, externalID)
+	return client, nil
 }
 
 func share(total *int, unsent int) *float64 {

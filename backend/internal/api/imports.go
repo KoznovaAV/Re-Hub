@@ -20,6 +20,10 @@ import (
 
 const maxUploadBytes = 25 << 20
 
+func writeSnapshotDateConflict(w http.ResponseWriter) {
+	writeError(w, http.StatusConflict, "SNAPSHOT_DATE_EXISTS", "Для одного из периодов уже есть срез на эту дату. Загруженный срез сохранён без изменений. Проверьте дату и период файла.")
+}
+
 var importIDRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func validImportID(id string) bool {
@@ -80,6 +84,7 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, store.NewClientData{
 			ExternalID:     data.ExternalID,
 			Name:           data.Name,
+			JoinedOn:       data.JoinedOn,
 			ContactDetails: data.ContactDetails,
 			Tags:           data.Tags,
 			Excluded:       data.Excluded,
@@ -101,16 +106,26 @@ func (s *Server) importClients(w http.ResponseWriter, r *http.Request) {
 		out := []map[string]any{}
 		created, updated := 0, 0
 		for _, row := range rows {
-			var exists bool
-			s.pool.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM clients WHERE external_id=$1)", row.ExternalID).Scan(&exists)
-			action := "create"
-			if exists {
+			var existingName *string
+			err := s.pool.QueryRow(r.Context(), "SELECT (SELECT name FROM clients WHERE external_id=$1)", row.ExternalID).Scan(&existingName)
+			if err != nil {
+				writeError(w, 500, "DB_ERROR", "Could not read client directory")
+				return
+			}
+			action, name := "create", row.Name
+			if existingName != nil {
 				action = "update"
 				updated++
+				if name == "" {
+					name = *existingName
+				}
 			} else {
 				created++
 			}
-			out = append(out, map[string]any{"row": row.SourceRow, "externalId": row.ExternalID, "name": row.Name, "action": action})
+			if name == "" {
+				name = "Клиент " + row.ExternalID
+			}
+			out = append(out, map[string]any{"row": row.SourceRow, "externalId": row.ExternalID, "name": name, "action": action})
 		}
 		writeJSON(w, 200, map[string]any{"rows": out, "errors": errorsList, "counters": map[string]int{"created": created, "updated": updated, "errors": len(errorsList), "total": result.NonemptyRowCount}, "fatal": false})
 		return
@@ -216,6 +231,10 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 	parserErrors := convertParserErrors(result.Errors)
 	if preview {
 		validRows, domainErrors, token, err := s.store.PreviewSnapshot(r.Context(), scope, snapshotDate, rows, parserErrors, fingerprint)
+		if errors.Is(err, store.ErrSnapshotDateExists) {
+			writeSnapshotDateConflict(w)
+			return
+		}
 		if err != nil {
 			writeError(w, 500, "DB_ERROR", "Could not validate snapshot")
 			return
@@ -254,6 +273,8 @@ func (s *Server) importSnapshot(w http.ResponseWriter, r *http.Request) {
 		Token: token, Fingerprint: fingerprint, AcceptPartial: r.FormValue("accept_partial") == "true",
 	})
 	switch {
+	case errors.Is(err, store.ErrSnapshotDateExists):
+		writeSnapshotDateConflict(w)
 	case errors.Is(err, store.ErrStalePreview):
 		writeError(w, 409, "PREVIEW_STALE", "Данные изменились. Проверьте файл ещё раз.")
 	case errors.Is(err, store.ErrEmptyImport):
@@ -350,6 +371,9 @@ func snapshotContext(r *http.Request) (map[string]any, time.Time, error) {
 		if err := json.Unmarshal([]byte(raw), &context); err != nil {
 			return nil, time.Time{}, fmt.Errorf("context must be valid JSON")
 		}
+	}
+	if context["supersedes_snapshot_id"] != nil {
+		return nil, time.Time{}, fmt.Errorf("Исправление уже загруженных срезов в этой версии недоступно.")
 	}
 	if context["contract_version"] == nil {
 		context["contract_version"] = "1.0"
@@ -451,6 +475,26 @@ func convertParserErrors(items []parser.Error) []store.ParsedError {
 		log.Printf("convertParserErrors: dropped %d incomplete error(s)", dropped)
 	}
 	return result
+}
+
+func (s *Server) listImportJobs(w http.ResponseWriter, r *http.Request) {
+	if !isAdmin(r) {
+		writeError(w, 403, "FORBIDDEN", "Only an administrator can view import history")
+		return
+	}
+	if !s.ready(w) {
+		return
+	}
+	limit, offset := parseLimit(r)
+	jobs, total, err := s.store.ListImportJobs(r.Context(), limit, offset)
+	if err != nil {
+		writeError(w, 500, "DB_ERROR", "Could not load import history")
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"data": jobs,
+		"meta": map[string]int{"total": total, "limit": limit, "offset": offset},
+	})
 }
 
 func (s *Server) downloadImportErrorsCSV(w http.ResponseWriter, r *http.Request) {

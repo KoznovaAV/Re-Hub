@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import { store, periods, clientMetrics, periodLabel, formatDate } from '../mock/data.js';
+import { store, clientMetrics, periodLabel, formatDate, selectReportPeriod, reportPeriodOptions } from '../mock/data.js';
 import { eligibleForCall } from '../composables/call-list.mjs';
 import { periodSeries, number } from '../composables/period-summary.js';
 import UiIcon from '../components/UiIcon.js';
@@ -11,8 +11,8 @@ export default {
   components: {UiIcon, UiSelect, PeriodChart, CoverageChart},
   props:{clients:Array,actor:String}, emits:['navigate','open-client'],
   setup(props) {
-    const period = computed({get:() => store.reportPeriod, set:value => {store.reportPeriod=value;}});
-    const options = computed(() => periods.map(p => ({value:p.code,label:p.label})));
+    const period = computed({get:() => store.reportPeriod, set:selectReportPeriod});
+    const options = computed(reportPeriodOptions);
     const date = computed(() => store.periodDates[period.value]);
     const summary = computed(() => {
       let missing=0, unsent=0;
@@ -42,6 +42,6 @@ export default {
       <div v-if="summary.candidates.length" class="table-wrap"><table class="table"><thead><tr><th>Клиент</th><th>Код КЦР</th><th>Не передано</th></tr></thead><tbody>
       <tr v-for="row in summary.candidates.slice(0,5)" :key="row.client.id"><td><button class="client-link" @click="$emit('open-client',row.client.id)">{{row.client.name}}</button></td><td class="mono">{{row.client.externalId}}</td><td class="table__num">{{number(row.unsent)}}</td></tr></tbody></table></div>
       <p v-else class="quiet-empty">В этом периоде подходящих клиентов пока нет.</p></section>
-    <div class="dashboard-links"><button @click="$emit('navigate','import')"><UiIcon name="import"/>Открыть импорт</button><button @click="$emit('navigate','work')"><UiIcon name="work"/>Открыть работу с клиентами</button><button @click="$emit('navigate','history')"><UiIcon name="history"/>Сравнить периоды</button></div>
+    <div class="dashboard-links"><button @click="$emit('navigate','import')"><UiIcon name="import"/>Открыть импорт</button><button @click="$emit('navigate','work')"><UiIcon name="work"/>Открыть работу с клиентами</button><button @click="$emit('navigate','history')"><UiIcon name="history"/>Сравнить срезы</button></div>
     </main>`,
 };
