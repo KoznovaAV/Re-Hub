@@ -1,6 +1,6 @@
 # Закрытые задачи Re:Hub
 
-На 13 декабря 2026 года в репозитории 56 закрытых задач и 0 открытых. Из них 36 выполнены, 19 сняты или заменены и 1 закрыта как дубликат.
+На 13 декабря 2026 года в репозитории 56 закрытых задач и 0 открытых. Из них 34 выполнены, 21 снята или заменена и 1 закрыта как дубликат.
 
 ## Участники
 
@@ -48,13 +48,13 @@
 | [#52](https://github.com/KoznovaAV/Re-Hub/issues/52) | T-06-ASIS · Исходный процесс и сценарии проверки | Алексей | Выполнено |
 | [#53](https://github.com/KoznovaAV/Re-Hub/issues/53) | T-03 / T-05 · Актуальные документы и журнал решений | Дарья | Выполнено |
 | [#54](https://github.com/KoznovaAV/Re-Hub/issues/54) | T-26 · JSON-контракт импорта между Go и Python | Артём | Выполнено |
-| [#55](https://github.com/KoznovaAV/Re-Hub/issues/55) | T-25 · Подтвердить заморозку MVP командой | Дарья | Снято или заменено |
+| [#55](https://github.com/KoznovaAV/Re-Hub/issues/55) | T-25 · Подтвердить заморозку MVP командой | Дарья | Выполнено |
 | [#56](https://github.com/KoznovaAV/Re-Hub/issues/56) | T-08 · OpenAPI и миграции PostgreSQL | Александр | Выполнено |
 | [#57](https://github.com/KoznovaAV/Re-Hub/issues/57) | T-10-PARSER: Разобрать XLSX в нормализованный JSON | Варвара | Выполнено |
 | [#58](https://github.com/KoznovaAV/Re-Hub/issues/58) | T-09-PY · Подключить XLSX-парсер к Python API | Артём | Выполнено |
 | [#59](https://github.com/KoznovaAV/Re-Hub/issues/59) | T-06-UX · Интерфейс импорта и карточки клиента | Вячеслав | Выполнено |
 | [#60](https://github.com/KoznovaAV/Re-Hub/issues/60) | T-09: Собрать запускаемый скелет Go, Python, БД и UI | Александр | Выполнено |
-| [#61](https://github.com/KoznovaAV/Re-Hub/issues/61) | T-16, T-21: Подготовить эталон и проверить ML-ответы | Алина | Выполнено |
+| [#61](https://github.com/KoznovaAV/Re-Hub/issues/61) | T-16, T-21: Подготовить эталон и проверить ML-ответы | Алина | Снято или заменено |
 | [#62](https://github.com/KoznovaAV/Re-Hub/issues/62) | T-10-DOMAIN · Зафиксировать версию предпросмотра импорта | Александр | Выполнено |
 | [#63](https://github.com/KoznovaAV/Re-Hub/issues/63) | T-11, T-12, T-15: Реализовать рабочий процесс оператора | Александр | Выполнено |
 | [#64](https://github.com/KoznovaAV/Re-Hub/issues/64) | T-13 / T-14 · Претензии и санкции в карточке клиента | Александр | Выполнено |
@@ -65,14 +65,14 @@
 | [#69](https://github.com/KoznovaAV/Re-Hub/issues/69) | H-10 · Измерить покрытие среза справочником | Екатерина | Выполнено |
 | [#70](https://github.com/KoznovaAV/Re-Hub/issues/70) | H-02-EXP: Провести узкое сравнение одного компонента Go | Александр | Выполнено |
 | [#71](https://github.com/KoznovaAV/Re-Hub/issues/71) | T-22 · Сопоставление колонок для нестандартного XLSX | Артём | Выполнено |
-| [#72](https://github.com/KoznovaAV/Re-Hub/issues/72) | T-18: Проверить замену провайдера LLM | Алина | Выполнено |
+| [#72](https://github.com/KoznovaAV/Re-Hub/issues/72) | T-18: Проверить замену провайдера LLM | Алина | Снято или заменено |
 | [#74](https://github.com/KoznovaAV/Re-Hub/issues/74) | T-29: Подключить Go-бэкенд к реальной PostgreSQL | Александр | Выполнено |
 | [#76](https://github.com/KoznovaAV/Re-Hub/issues/76) | T-30 · Сделать успешный CI обязательным для слияния в main | — | Выполнено |
 | [#77](https://github.com/KoznovaAV/Re-Hub/issues/77) | T-31 · Нагрузочный прогон импорта XLSX | Алина | Выполнено |
 | [#78](https://github.com/KoznovaAV/Re-Hub/issues/78) | T-32 · Серверные сессии и права доступа | Алина | Выполнено |
 | [#79](https://github.com/KoznovaAV/Re-Hub/issues/79) | T-33: Связать фронтенд и бэкенд (Core Flow) | Вячеслав | Выполнено |
 | [#80](https://github.com/KoznovaAV/Re-Hub/issues/80) | T-34: Сверстать UI импорта и отчет об ошибках | Вячеслав | Выполнено |
-| [#81](https://github.com/KoznovaAV/Re-Hub/issues/81) | T-35: Сверстать виджет ИИ-помощника | Вячеслав | Выполнено |
+| [#81](https://github.com/KoznovaAV/Re-Hub/issues/81) | T-35: Сверстать виджет ИИ-помощника | Вячеслав | Снято или заменено |
 | [#82](https://github.com/KoznovaAV/Re-Hub/issues/82) | T-36 · Тесты правил backend | Александр | Выполнено |
 | [#83](https://github.com/KoznovaAV/Re-Hub/issues/83) | T-37: Написать интеграционные тесты API | Александр | Выполнено |
 | [#84](https://github.com/KoznovaAV/Re-Hub/issues/84) | T-38: Написать E2E-тесты (Сквозные) | Алина | Выполнено |

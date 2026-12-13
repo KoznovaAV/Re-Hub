@@ -25,10 +25,23 @@ func TestNewPeriodsAreWrittenOnlyForAcceptedRows(t *testing.T) {
 	}
 	scope := []string{"2073Q4", "Y2074", "2074Q1"}
 	const clientCode = "PERIOD-DEMO-TEST"
-	defer pool.Exec(ctx, "DELETE FROM report_periods WHERE label=ANY($1)", scope)
-	defer pool.Exec(ctx, "DELETE FROM slices WHERE file_name='period-regression.xlsx'")
-	defer pool.Exec(ctx, "DELETE FROM import_jobs WHERE file_name='period-regression.xlsx'")
-	defer pool.Exec(ctx, "DELETE FROM clients WHERE external_id=$1", clientCode)
+	const fileName = "period-regression.xlsx"
+	defer func() {
+		statements := []struct {
+			query string
+			arg   any
+		}{
+			{"DELETE FROM import_jobs WHERE file_name=$1", fileName},
+			{"DELETE FROM slices WHERE file_name=$1", fileName},
+			{"DELETE FROM clients WHERE external_id=$1", clientCode},
+			{"DELETE FROM report_periods WHERE label=ANY($1)", scope},
+		}
+		for _, statement := range statements {
+			if _, err := pool.Exec(ctx, statement.query, statement.arg); err != nil {
+				t.Errorf("cleanup %q: %v", statement.query, err)
+			}
+		}
+	}()
 	if _, err := pool.Exec(ctx, "INSERT INTO clients(external_id,name) VALUES($1,'Period test')", clientCode); err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +67,7 @@ func TestNewPeriodsAreWrittenOnlyForAcceptedRows(t *testing.T) {
 	}
 	count(0)
 	for range 2 {
-		result, err := s.CommitSnapshot(ctx, "period-regression.xlsx", "customer_october_tabs_v1",
+		result, err := s.CommitSnapshot(ctx, fileName, "customer_october_tabs_v1",
 			scope, date, "", len(rows), rows, nil,
 			SnapshotCommit{Token: token, Fingerprint: "period-regression", AcceptPartial: true})
 		if err != nil || result.RowsOK != 2 || result.RowsErrors != 1 {

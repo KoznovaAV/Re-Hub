@@ -11,16 +11,39 @@
 
 Применённые примеры процесса: PR #103, #105 и последующая [проверка готовности](reports/prototype-readiness.md). Для ветки main обязательна итоговая проверка `ci`. Правило распространяется на администраторов.
 
-
 ## Локальный запуск и тесты
 
-В корне репозитория запустите `docker compose up --build -d --wait`. Перед первым входом задайте тестовые пароли через `docker compose exec -T backend rehub-api set-password` с указанием логина (`admin`, `operator-a` или `operator-b`). Команда принимает пароль через stdin. При запуске через Docker Desktop используйте тот же проект Compose для запуска и задания паролей. [Развёртывание](deploy/README.md)
+Веб-интерфейс и полный стек удобнее проверять через Compose. [Запуск, тестовые аккаунты и XLSX](docs/review.md)
 
-```bash
-(cd backend && go test -p 1 ./...)
-(cd parser-service && python3 -m unittest discover -s tests -v)
-(cd frontend && npm ci && node --test src/*.test.mjs)
-python3 -m unittest discover -s scripts/tests -v
+Для проверок отдельных компонентов используются Go 1.25, Python 3.12 и Node.js 22. Запускайте каждый блок из корня репозитория.
+
+**Go**. Укажите `TEST_DATABASE_URL` для отдельной тестовой PostgreSQL. Интеграционные тесты применяют миграции и записывают фикстуры. Без этой переменной часть тестов пропускается.
+
+```text
+cd backend
+go vet ./...
+go test -p 1 ./...
+go build -o ./api ./cmd/api
 ```
 
-Для интеграционных тестов Go задайте `TEST_DATABASE_URL` на отдельную PostgreSQL. [Зависимости Python](parser-service/requirements-import.txt) · [Результаты QA](reports/qa/README.md)
+**Python**. Установите зависимости в виртуальном окружении. [Зависимости парсера](parser-service/requirements-import.txt)
+
+```text
+python -m pip install -r parser-service/requirements-import.txt
+cd parser-service
+python -m compileall -q app tests
+python -m unittest discover -s tests -v
+cd ..
+python -m unittest discover -s scripts/tests -v
+python -m unittest discover -s deploy/tests -v
+```
+
+**Интерфейс**.
+
+```text
+cd frontend
+npm ci
+npm test
+```
+
+**Compose и CI**. На Linux с Make команды `make up smoke smoke-recovery qa` поднимают сервисы, проверяют отказ и восстановление парсера и выполняют Q‑01, Q‑02 и Q‑04. Запускайте их на отдельной базе с `REHUB_AUTH_MODE=demo`, как в CI. Полный workflow дополнительно проверяет серверные сессии, сканирует репозиторий и собирает образы. [Конфигурация GitHub Actions](.github/workflows/ci.yml) · [Протоколы QA](reports/qa/README.md)

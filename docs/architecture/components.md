@@ -1,6 +1,6 @@
 # Архитектура Re:Hub
 
-Схема сверена с `docker-compose.yml`, `frontend/src/server.mjs`, `frontend/src/composables/live-api.js`, `backend/cmd/api/main.go` и обработчиками `backend/internal/api`. Схема соответствует демосборке `46f0df6` и текущей структуре сервисов в `main`.
+Схема сверена с `docker-compose.yml`, `frontend/src/server.mjs`, `frontend/src/composables/live-api.js`, `backend/cmd/api/main.go` и обработчиками `backend/internal/api`. Схема соответствует демосборке `3af9925` и текущей структуре сервисов в `main`.
 
 ```mermaid
 flowchart TD
