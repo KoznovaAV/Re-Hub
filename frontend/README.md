@@ -20,4 +20,4 @@
 
 Цвета и размеры находятся в [tokens.css](src/styles/tokens.css), оформление рабочих экранов — в [workspace.css](src/styles/workspace.css). Тема по умолчанию следует настройке браузера. Выбор пользователя сохраняется на устройстве.
 
-[Запуск приложения и стенда H-00](../README.md) · [Отчёт, сценарии Playwright и замеры](../reports/qa/workspace/README.md)
+[Запуск приложения](../docs/review.md#запуск) · [Методика H‑00](../docs/scenarios/user-measurements.md) · [Отчёт, сценарии Playwright и замеры](../reports/qa/workspace/README.md)
