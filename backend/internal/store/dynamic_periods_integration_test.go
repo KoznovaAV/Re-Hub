@@ -88,6 +88,11 @@ func TestNewPeriodsAreWrittenOnlyForAcceptedRows(t *testing.T) {
 		newScope, date, "", len(replacement), replacement, nil, SnapshotCommit{}); !errors.Is(err, ErrSnapshotDateExists) {
 		t.Fatalf("overlapping snapshot: %v", err)
 	}
+	replacement[1].ExternalID = "PERIOD-DEMO-UNKNOWN"
+	if _, err := s.CommitSnapshot(ctx, "other-file.xlsx", "customer_october_tabs_v1",
+		newScope, date, "", len(replacement), replacement, nil, SnapshotCommit{AcceptPartial: true}); !errors.Is(err, ErrSnapshotDateExists) {
+		t.Fatalf("overlapping snapshot with invalid rows: %v", err)
+	}
 	count(2)
 	clients, _, err := s.ListClients(ctx, ListFilters{ExternalID: clientCode, PeriodCode: scope[0]})
 	if err != nil || len(clients) != 1 || clients[0].Latest == nil || clients[0].Latest.NotSentDocs != 2 {

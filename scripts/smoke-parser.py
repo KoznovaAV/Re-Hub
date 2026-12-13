@@ -2,6 +2,7 @@
 
 Запуск внутри parser-service: docker compose exec -T parser-service python - < scripts/smoke-parser.py
 """
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
@@ -85,10 +86,14 @@ with TemporaryDirectory() as temp:
     client = request("/api/v1/clients/SMK00001")["data"]
     assert client["name"] == "Тестовая организация"
     assert client["contact_details"] == "Контакт 1"
-    # Повторная загрузка среза не создает новые наблюдения в истории.
-    before = request("/api/v1/clients/SMK00001")["history"]
-    upload("/api/v1/slices", root / "snapshot_2.xlsx", (root / "snapshot_2.context.json").read_text())
-    assert request("/api/v1/clients/SMK00001")["history"] == before
+    # Другой файл на той же дате не возвращает пропавшего клиента в текущий срез.
+    before = request("/api/v1/clients/SMK00008")
+    assert before["data"]["missing"] is True
+    second_context = (root / "snapshot_2.context.json").read_text()
+    conflict = upload("/api/v1/slices", root / "snapshot_1.xlsx", second_context, expected=409)
+    assert conflict["code"] == "SNAPSHOT_DATE_EXISTS"
+    after = request("/api/v1/clients/SMK00008")
+    assert after["history"] == before["history"] and after["data"]["missing"] is True
     # Частичная загрузка: дубли, неизвестные ключи и #N/A видны в отчете.
     path = root / "snapshot_2.xlsx"
     book = load_workbook(path)
@@ -100,7 +105,9 @@ with TemporaryDirectory() as temp:
     sheet.cell(4,5,2)
     book.save(path)
     book.close()
-    context = (root / "snapshot_2.context.json").read_text()
+    settings = json.loads(second_context)
+    settings["snapshot_date"] = (date.fromisoformat(settings["snapshot_date"]) + timedelta(days=1)).isoformat()
+    context = json.dumps(settings)
     preview = upload("/api/v1/slices?preview=true",path,context,expected=200)
     assert {e["code"] for e in preview["errors"]} == {"DUPLICATE_KEY","CLIENT_UNKNOWN","INVALID_EXTERNAL_ID","UNSENT_GT_TOTAL"}, preview["errors"]
     upload("/api/v1/slices",path,context,expected=422)
@@ -109,4 +116,4 @@ with TemporaryDirectory() as temp:
     assert result["status"] == "partial"
     assert {e["code"] for e in result["errors"]} == {"DUPLICATE_KEY", "CLIENT_UNKNOWN", "INVALID_EXTERNAL_ID", "UNSENT_GT_TOTAL"}
     assert result["counters"]["rows_errors"] == 5
-    print("Parser smoke OK: contacts, flags, 30 clients, two snapshots, repeated imports")
+    print("Parser smoke OK: contacts, flags, 30 clients, duplicate rejection and partial import")

@@ -28,6 +28,19 @@ func lockImports(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
+func ensureSnapshotDateAvailable(ctx context.Context, tx pgx.Tx, scope []string, date time.Time) error {
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM slices s JOIN report_periods p ON p.id=s.period_id
+		WHERE s.slice_date=$1 AND p.label=ANY($2))`, date, scope).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrSnapshotDateExists
+	}
+	return nil
+}
+
 func snapshotPreviewToken(ctx context.Context, tx pgx.Tx, fingerprint string) (string, error) {
 	var revision int64
 	if err := tx.QueryRow(ctx, "SELECT COALESCE(max(preview_revision), 0) FROM import_jobs").Scan(&revision); err != nil {
@@ -46,27 +59,12 @@ func (s *Store) PreviewSnapshot(ctx context.Context, scope []string, date time.T
 	if err := lockImports(ctx, tx); err != nil {
 		return nil, nil, "", err
 	}
+	if err := ensureSnapshotDateAvailable(ctx, tx, scope, date); err != nil {
+		return nil, nil, "", err
+	}
 	valid, problems, err := validateSnapshot(ctx, tx, scope, date, rows, parserErrors)
 	if err != nil {
 		return nil, nil, "", err
-	}
-
-	periods := make([]string, 0)
-	seen := make(map[string]bool)
-	for _, row := range valid {
-		if !seen[row.PeriodCode] {
-			seen[row.PeriodCode] = true
-			periods = append(periods, row.PeriodCode)
-		}
-	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM slices s JOIN report_periods p ON p.id=s.period_id
-		WHERE s.slice_date=$1 AND p.label=ANY($2))`, date, periods).Scan(&exists); err != nil {
-		return nil, nil, "", err
-	}
-	if exists {
-		return nil, nil, "", ErrSnapshotDateExists
 	}
 	token, err := snapshotPreviewToken(ctx, tx, fingerprint)
 	return valid, problems, token, err

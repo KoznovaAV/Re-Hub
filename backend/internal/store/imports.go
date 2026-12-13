@@ -32,6 +32,9 @@ func (s *Store) CommitSnapshot(ctx context.Context, fileName, sourceProfile stri
 	if snapshotDate.IsZero() {
 		snapshotDate = time.Now()
 	}
+	if err := ensureSnapshotDateAvailable(ctx, tx, scope, snapshotDate); err != nil {
+		return nil, err
+	}
 	rows, domainErrors, err := validateSnapshot(ctx, tx, scope, snapshotDate, rows, parserErrors)
 	if err != nil {
 		return nil, err
