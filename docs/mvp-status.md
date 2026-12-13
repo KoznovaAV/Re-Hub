@@ -1,6 +1,6 @@
 # Re:Hub — состояние MVP
 
-Сверка от 12 декабря 2026 года. Для локального показа зафиксирован [коммит 46f0df6](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3). Он включает ручные квоты и правки карточки и очереди операторов из [PR #123](https://github.com/KoznovaAV/Re-Hub/pull/123). Подтверждение заморозки всеми участниками команды фиксируется в [#55](https://github.com/KoznovaAV/Re-Hub/issues/55).
+Сверка от 13 декабря 2026 года. Для защиты используется [коммит 46f0df6](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3) с ручными квотами и правками карточки и очереди операторов. В `main` после этой сборки добавлены новые периоды при импорте и претензионная работа по циклам. [Сборка для показа](scenarios/sprint5-demo.md) · [Изменения после сборки](https://github.com/KoznovaAV/Re-Hub/pull/136)
 
 ## Что готово
 
@@ -17,14 +17,7 @@
 
 ## Задачи в GitHub
 
-[Все закрытые задачи с исполнителями](closed-issues.md).
-
-| Статус | Задачи |
-|---|---|
-| Готово · данные и правила | [#48](https://github.com/KoznovaAV/Re-Hub/issues/48), [#49](https://github.com/KoznovaAV/Re-Hub/issues/49), [#50](https://github.com/KoznovaAV/Re-Hub/issues/50), [#52](https://github.com/KoznovaAV/Re-Hub/issues/52), [#69](https://github.com/KoznovaAV/Re-Hub/issues/69), [#71](https://github.com/KoznovaAV/Re-Hub/issues/71) |
-| Готово · код, интерфейс и проверки | [#54](https://github.com/KoznovaAV/Re-Hub/issues/54), [#56](https://github.com/KoznovaAV/Re-Hub/issues/56), [#58](https://github.com/KoznovaAV/Re-Hub/issues/58), [#59](https://github.com/KoznovaAV/Re-Hub/issues/59), [#62](https://github.com/KoznovaAV/Re-Hub/issues/62), [#63](https://github.com/KoznovaAV/Re-Hub/issues/63), [#64](https://github.com/KoznovaAV/Re-Hub/issues/64), [#66](https://github.com/KoznovaAV/Re-Hub/issues/66), [#74](https://github.com/KoznovaAV/Re-Hub/issues/74), [#76](https://github.com/KoznovaAV/Re-Hub/issues/76), [#77](https://github.com/KoznovaAV/Re-Hub/issues/77), [#78](https://github.com/KoznovaAV/Re-Hub/issues/78), [#79](https://github.com/KoznovaAV/Re-Hub/issues/79), [#80](https://github.com/KoznovaAV/Re-Hub/issues/80), [#82](https://github.com/KoznovaAV/Re-Hub/issues/82), [#83](https://github.com/KoznovaAV/Re-Hub/issues/83), [#84](https://github.com/KoznovaAV/Re-Hub/issues/84) |
-| Готово · документы и решения | [#53](https://github.com/KoznovaAV/Re-Hub/issues/53), [#65](https://github.com/KoznovaAV/Re-Hub/issues/65) |
-| Снято с MVP | [#67 · ИИ-помощник](https://github.com/KoznovaAV/Re-Hub/issues/67), [#86 · отдельный staging и автодеплой](https://github.com/KoznovaAV/Re-Hub/issues/86) |
+Все 56 задач закрыты. В карточках указаны восемь участников. [Реестр и исполнители](closed-issues.md)
 
 ### Закрытые задачи по подготовке
 
