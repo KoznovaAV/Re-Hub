@@ -19,17 +19,20 @@
 
 <p>Администратор загружает справочник и срезы XLSX, отбирает клиентов и распределяет обзвон. Оператор фиксирует звонки и следующий контакт в карточке. Администратор видит историю клиента и результаты работы операторов за день.</p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.webp">
-    <img src="docs/images/dashboard-light.webp" width="1440" alt="Главная Re:Hub за III квартал 2026 года. Показаны сводка по документам, динамика по периодам и список кандидатов на обзвон.">
-  </picture>
-</p>
-
-<p align="center">
-  <a href="docs/images/dashboard-light.webp">Светлая тема</a> ·
-  <a href="docs/images/dashboard-dark.webp">Тёмная тема</a>
-</p>
+<table>
+  <thead>
+    <tr>
+      <th width="50%" align="center">Светлая тема</th>
+      <th width="50%" align="center">Тёмная тема</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><a href="docs/images/dashboard-light.webp"><img src="docs/images/dashboard-light.webp" width="100%" alt="Главная Re:Hub в светлой теме"></a></td>
+      <td><a href="docs/images/dashboard-dark.webp"><img src="docs/images/dashboard-dark.webp" width="100%" alt="Главная Re:Hub в тёмной теме"></a></td>
+    </tr>
+  </tbody>
+</table>
 
 ## Быстрый запуск
 
