@@ -3,61 +3,72 @@
 <p align="center">Рабочее пространство КЦР для обзвона по оригиналам документов</p>
 
 <p align="center">
-  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img height="28" alt="Статус CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI&amp;labelColor=35255D&amp;logo=github&amp;logoColor=white"></a>
-  <a href="frontend/"><img height="28" alt="Vue 3" src="https://img.shields.io/badge/Vue-3-237E72?style=for-the-badge&amp;labelColor=184F49&amp;logo=vuedotjs&amp;logoColor=white"></a>
-  <a href="backend/"><img height="28" alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-2B6FA8?style=for-the-badge&amp;labelColor=1D456A&amp;logo=go&amp;logoColor=white"></a>
-  <a href="parser-service/"><img height="28" alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-A65530?style=for-the-badge&amp;labelColor=6B3926&amp;logo=python&amp;logoColor=white"></a>
-  <a href="docker-compose.yml"><img height="28" alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-6451B5?style=for-the-badge&amp;labelColor=423578&amp;logo=postgresql&amp;logoColor=white"></a>
+  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img alt="GitHub Actions CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;label=CI&amp;labelColor=35255D&amp;logo=github&amp;logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="#запуск">Запуск</a> ·
-  <a href="#загрузка-тестовых-данных">Данные XLSX</a> ·
+  <a href="#быстрый-запуск">Быстрый запуск</a> ·
   <a href="#техническая-проверка">Приёмка</a> ·
-  <a href="#архитектура">Архитектура</a>
+  <a href="#архитектура">Архитектура</a> ·
+  <a href="docs/README.md">Документация</a>
 </p>
 
-[![Главная Re:Hub со сводкой по документам и очередью обзвона](reports/qa/workspace/sprint5-dashboard.webp)](reports/qa/workspace/README.md)
+<p>Администратор загружает справочник и срезы XLSX, отбирает клиентов и распределяет обзвон. Оператор фиксирует звонки и следующий контакт в карточке. Администратор видит историю клиента и результаты работы операторов за день.</p>
 
-Администратор загружает справочник и срез XLSX, отбирает клиентов и распределяет обзвон. Оператор работает со своей очередью и фиксирует результат звонка. Администратор видит историю клиента и работу операторов за день.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.webp">
+    <img src="docs/images/dashboard-light.webp" width="1440" alt="Главная Re:Hub за III квартал 2026 года. Показаны сводка по документам, динамика по периодам и список кандидатов на обзвон.">
+  </picture>
+</p>
 
-## Запуск
+<p align="center">
+  <a href="docs/images/dashboard-light.webp">Светлая тема</a> ·
+  <a href="docs/images/dashboard-dark.webp">Тёмная тема</a>
+</p>
 
-**[Инструкция для Windows, macOS и Linux](docs/review.md#запуск)**
+## Быстрый запуск
 
-Для приёмки используйте [коммит `46f0df6`](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3). Нужны Git и Docker Compose v2. В инструкции есть общие команды запуска и отдельные блоки задания паролей для PowerShell и Bash. Интерфейс откроется на [127.0.0.1:3012](http://127.0.0.1:3012/).
+Нужны Git и запущенный Docker с Compose. Команды подходят для PowerShell и Bash.
 
-При первом запуске с новым именем проекта Compose список клиентов пуст. Проверяющий загружает синтетический набор вручную через «Импорт данных».
+```text
+git clone https://github.com/KoznovaAV/Re-Hub.git rehub-review
+cd rehub-review
+cp .env.example .env
+docker compose -p rehub-review-01 up --build -d --wait
+docker compose -p rehub-review-01 ps
+```
 
-## Загрузка тестовых данных
+1. Проверьте [состояние сервиса](http://127.0.0.1:3012/health) и [задайте тестовые пароли](docs/review.md#2-задать-пароли).
+2. Откройте [Re:Hub](http://127.0.0.1:3012/) и войдите как `admin`. В новой базе реестр пуст.
+3. В «Импорт данных» загрузите [справочник и два синтетических среза](docs/review.md#загрузка-тестовых-данных). Начните со справочника, затем загрузите срезы от 29.09.2026 и 20.10.2026.
 
-В клоне файлы находятся в `contracts/testing/h00/s1-s8/`. Сначала загрузите `clients.xlsx` на вкладке «Клиенты», затем `snapshot_1.xlsx` и `snapshot_2.xlsx` на вкладке «Срез». В наборе 30 клиентов. [Файлы, даты срезов и порядок загрузки](docs/review.md#загрузка-тестовых-данных)
+Команды выше запускают актуальный `main`. Для защиты зафиксирован [коммит `46f0df6`](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3). [Как запустить сборку для защиты](docs/review.md#фиксированная-сборка-для-защиты)
 
 ## Техническая проверка
 
-| Что проверить | Ожидаемый результат |
-|---|---|
-| Справочник и два среза | Справочник содержит 30 клиентов. Предпросмотр показывает ошибки до сохранения. |
-| Распределение и звонок | Сумма квот должна совпасть с числом выбранных клиентов. Результат звонка сохраняется после обновления страницы. |
-| Роли | Список и импорт доступны администратору. Оператор работает с назначениями и общим пулом. |
-| Завершение обзвона | У клиента `AAA00003` по II кварталу передано 200 из 200 документов. После завершения клиент виден во вкладке «Завершённые» за этот период. |
+| Сценарий | Критерий приёмки |
+| --- | --- |
+| Импорт XLSX | В реестре 30 клиентов. В каждом срезе принято 119 строк, ошибок 0. |
+| Распределение | Для трёх клиентов квоты 1 + 1 блокируют сохранение. Квоты 1 + 2 назначают всех троих. |
+| Работа оператора | Результат звонка сохраняется после перезагрузки и виден администратору в отчёте за день. Импорт доступен администратору. |
+| Завершение обзвона | У `AAA00003` по II кварталу передано 200 из 200 документов. После завершения клиент виден в очереди «Завершённые» за этот период. |
 
-[Пошаговая приёмка](docs/review.md#техническая-проверка) · [QA-отчёты и автотесты](reports/qa/README.md) · [CI коммита 46f0df6](https://github.com/KoznovaAV/Re-Hub/actions/runs/48401849098)
+[Пошаговая приёмка](docs/review.md#техническая-проверка) · [Протоколы QA](reports/qa/README.md) · [Команды тестов](CONTRIBUTING.md#локальный-запуск-и-тесты) · [GitHub Actions](https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml)
 
 ## Архитектура
 
-| Компонент | Назначение |
-|---|---|
-| [Vue 3 и Node.js](frontend/) | Интерфейс и прокси к Go API |
-| [Go 1.25](backend/) | Серверные сессии, роли, правила отбора, назначения и запись импорта |
-| [Python 3.12](parser-service/) | Разбор XLSX и выдача нормализованных строк по JSON-контракту |
-| [PostgreSQL 16](docker-compose.yml) | Справочник, срезы, история звонков и данные сессий |
+| Компонент | Ответственность |
+| --- | --- |
+| [Vue 3 и Node.js 22](frontend/) | Интерфейс администратора и оператора, прокси к Go API |
+| [Go 1.25](backend/) | Серверные сессии, роли, правила отбора, назначения и подтверждение импорта |
+| [Python 3.12](parser-service/) | Разбор XLSX, нормализация строк и диагностика по полям |
+| [PostgreSQL 16](docker-compose.yml) | Справочник, срезы, история звонков и серверные сессии |
 
-[Схема компонентов](docs/architecture/components.md) · [OpenAPI](backend/contracts/openapi.yaml) · [JSON-схемы](contracts/) · [Тесты для разработчиков](CONTRIBUTING.md#локальный-запуск-и-тесты)
+[Схема компонентов и путь данных](docs/architecture/components.md) · [OpenAPI](backend/contracts/openapi.yaml) · [JSON-схемы и примеры](contracts/)
 
 ## Материалы проекта
 
-- [Состав MVP и отличия от текущего main](docs/mvp-status.md)
-- [Документация](docs/README.md) и [реестр задач](docs/closed-issues.md)
-- [Сценарий показа и план Б](docs/scenarios/sprint5-demo.md#репетиция-и-показ)
-- [Закрытие H‑00 и исходные результаты](reports/H-00-status.md)
+- [Состояние MVP и отличия от сборки для защиты](docs/mvp-status.md)
+- [Сценарий показа и резервный план](docs/scenarios/sprint5-demo.md#репетиция-и-показ)
+- [Реестр задач](docs/closed-issues.md) и [результаты проверки гипотезы H‑00](reports/H-00-status.md)
