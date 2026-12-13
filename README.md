@@ -3,7 +3,11 @@
 <p align="center">Рабочее пространство КЦР для обзвона по оригиналам документов</p>
 
 <p align="center">
-  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img alt="GitHub Actions" src="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img height="28" alt="Статус CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI&amp;labelColor=35255D&amp;logo=github&amp;logoColor=white"></a>
+  <a href="frontend/"><img height="28" alt="Vue 3" src="https://img.shields.io/badge/Vue-3-237E72?style=for-the-badge&amp;labelColor=184F49&amp;logo=vuedotjs&amp;logoColor=white"></a>
+  <a href="backend/"><img height="28" alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-2B6FA8?style=for-the-badge&amp;labelColor=1D456A&amp;logo=go&amp;logoColor=white"></a>
+  <a href="parser-service/"><img height="28" alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-A65530?style=for-the-badge&amp;labelColor=6B3926&amp;logo=python&amp;logoColor=white"></a>
+  <a href="docker-compose.yml"><img height="28" alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-6451B5?style=for-the-badge&amp;labelColor=423578&amp;logo=postgresql&amp;logoColor=white"></a>
 </p>
 
 <p align="center">
