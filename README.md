@@ -1,6 +1,6 @@
 <h1 align="center">Re:Hub</h1>
 
-<p align="center">Рабочее пространство КЦР для обзвона по оригиналам документов</p>
+<p align="center">Учебный MVP для обзвона по оригиналам документов в КЦР</p>
 
 <p align="center">
   <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img height="28" alt="Статус CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;style=for-the-badge&amp;label=CI&amp;labelColor=35255D&amp;logo=github&amp;logoColor=white"></a>
@@ -17,7 +17,7 @@
   <a href="docs/README.md">Документация</a>
 </p>
 
-<p>Администратор загружает справочник и срезы XLSX, отбирает клиентов и распределяет обзвон. Оператор фиксирует звонки и следующий контакт в карточке. Администратор видит историю клиента и результаты работы операторов за день.</p>
+<p>Администратор загружает справочник и срезы XLSX, отбирает клиентов и распределяет обзвон. Оператор фиксирует звонки и следующий контакт в карточке. Администратор видит историю клиента и результаты работы операторов за день. Для локального показа используются синтетические XLSX.</p>
 
 <table>
   <thead>
@@ -78,4 +78,4 @@ docker compose -p rehub-review-01 ps
 
 - [Состояние MVP и отличия от сборки для защиты](docs/mvp-status.md)
 - [Сценарий показа и резервный план](docs/scenarios/sprint5-demo.md#репетиция-и-показ)
-- [Реестр задач](docs/closed-issues.md) и [результаты проверки гипотезы H‑00](reports/H-00-status.md)
+- [Реестр задач](docs/closed-issues.md) · [Итог H‑00](reports/H-00-status.md) · [Стенд замеров](docs/scenarios/user-measurements.md)
