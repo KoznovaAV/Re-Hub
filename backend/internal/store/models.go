@@ -88,6 +88,7 @@ type ListFilters struct {
 }
 
 type NewClientData struct {
+	JoinedOn       *string
 	ContactDetails *string
 	ExternalID     string
 	Name           string

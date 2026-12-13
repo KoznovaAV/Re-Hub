@@ -92,6 +92,15 @@ export default defineComponent({
     }
 
     const interactions = computed(() => (client.value?.events ?? []).filter(e=>["call","email","comment","claim"].includes(e.type) || (e.type === 'system' && cycleTitle(e.result))));
+    const assignmentAudit = computed(() => (client.value?.events ?? [])
+      .filter(event => event.type === 'system' &&
+        (event.result?.startsWith('assignment_') || event.text.startsWith('Ответственный: ') ||
+          ['Клиент взят в работу', 'Клиент переназначен', 'Добавлен в пул обзвона'].includes(event.text)))
+      .map(event => {
+        const legacy = /^Ответственный: ([0-9a-f-]{36}) -> ([0-9a-f-]{36})?$/i.exec(event.text);
+        const name = id => accountDetails(id)?.name ?? (id ? 'Оператор' : 'Свободен');
+        return { ...event, text: legacy ? 'Ответственный: ' + name(legacy[1]) + ' → ' + name(legacy[2]) : event.text };
+      }));
     const hasImportant = computed(() => Boolean(client.value && (client.value.previousClaim ||
       (!cycle.value.completed && metrics.value?.overdue) || metrics.value?.missing || metrics.value?.inherited)));
     const timeline = computed(() => {
@@ -101,15 +110,15 @@ export default defineComponent({
         if(index===0||metrics.value.history[index-1].period!==item.period)previousTotal=null;
  const total = item.total ?? previousTotal;
         const share = total > 0 ? Math.round((item.unsent / total) * 100) : null;
-        const row = { ...item, total, share, inherited: item.inherited || item.total == null && previousTotal != null, current: index === metrics.value.history.length - 1 };
+        const row = { ...item, total, share, inherited: item.inherited || item.total == null && previousTotal != null, current: !metrics.value.missing && item === metrics.value.last };
         previousTotal = total;
         return row;
       });
       if (metrics.value.missing) {
         items.push({
           period: store.reportPeriod,
-          date: null,
-          total: previousTotal,
+          date: store.periodDates[store.reportPeriod] ?? null,
+          total: null,
           unsent: null,
           share: null,
           missing: true,
@@ -278,7 +287,7 @@ export default defineComponent({
       periodLabel,
       accountDetails,
       TODAY,
-      EVENT_ICONS, interactions,
+      EVENT_ICONS, interactions, assignmentAudit,
       hasImportant,
     };
   },
@@ -419,7 +428,7 @@ export default defineComponent({
                     <div class="event__date">{{ formatDate(event.date) }}</div>
                   </div>
                   <div class="event__text">{{ event.text }}</div>
-                  <div v-if="event.type === 'system' && cycleTitle(event.result)" class="event__text">{{ periodLabel(event.period) }}</div>
+                  <div v-if="event.period || ['call', 'email', 'comment'].includes(event.type)" class="event__text">{{ event.period ? periodLabel(event.period) : 'Период не указан' }}</div>
                   <div v-if="event.callbackOn">Перезвонить: {{ formatDate(event.callbackOn) }}</div>
                   <div v-if="event.promise" class="event__text">Обещание: {{ formatDate(event.promise) }} · {{ event.author }}</div>
                   <div v-else class="event__text">{{ event.author }}</div>
@@ -428,11 +437,18 @@ export default defineComponent({
             </div>
             <UiEmpty v-else icon="☎" title="Событий пока нет" text="Первый звонок появится здесь." />
           </UiCard>
+          <UiCard v-if="isAdmin && assignmentAudit.length" title="История назначений">
+            <ul class="stack">
+              <li v-for="event in assignmentAudit" :key="event.id">
+                {{ formatDate(event.date) }} · {{ event.text }} · {{ event.author }}
+              </li>
+            </ul>
+          </UiCard>
           <UiCard title="Документы выбранного периода" :subtitle="metrics.missing ? 'Нет наблюдения' : periodLabel(metrics.last.period)">
             <div class="kv"><div class="kv__key">Всего</div><div class="kv__value">{{ metrics.missing ? '—' : (metrics.total ?? '—') }}</div>
             <div class="kv__key">Не передано</div><div class="kv__value">{{ metrics.missing ? 'Нет среза' : metrics.unsent }}</div>
             <div class="kv__key">Доля долга</div><div class="kv__value">{{ metrics.missing || metrics.share == null ? '-' : metrics.share + '%' }}</div>
-            <div class="kv__key">Срок передачи</div><div class="kv__value">{{ client.promise ? formatDate(client.promise) : 'Не указан' }}</div></div>
+            <div class="kv__key">Срок передачи</div><div class="kv__value">{{ lastCall.promise ? formatDate(lastCall.promise) : 'Не указан' }}</div></div>
           </UiCard>
 
           <UiCard title="История срезов" subtitle="Данные и звонки прошлых циклов сохранены">

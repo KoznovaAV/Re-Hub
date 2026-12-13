@@ -1,7 +1,7 @@
 import {clientTypeCodes} from "./client-types.mjs";
 import { callSummary, eligibleForCall } from "./call-list.mjs";
 import { computed, ref } from "vue";
-import { archiveCount, clientMetrics, store } from "../mock/data.js";
+import { matchesArchiveGroup, clientMetrics, selectReportPeriod, store } from "../mock/data.js";
 
 export function useClientFilters(clients, archiveGroup) {
   const search = ref("");
@@ -18,7 +18,7 @@ export function useClientFilters(clients, archiveGroup) {
   });
   const callFilter = ref("all");
   const callListOnly = ref(false);
-  const period = computed({ get: () => store.reportPeriod, set: value => { store.reportPeriod = value; } });
+  const period = computed({ get: () => store.reportPeriod, set: selectReportPeriod });
   const owner = ref("all");
   const includeMissing = ref(true);
   const sortKey = ref("name");
@@ -44,7 +44,7 @@ export function useClientFilters(clients, archiveGroup) {
           const haystack = `${client.name} ${client.inn} ${client.externalId}`.toLowerCase();
           if (!haystack.includes(query)) return false;
         }
-        if (archiveGroup.value !== "all" && !archiveCount(metrics, archiveGroup.value)) return false;
+        if (!matchesArchiveGroup(metrics, archiveGroup.value)) return false;
         if (stage.value !== "all" && client.stage !== stage.value) return false;
         if (tag.value !== "all" && !clientTypeCodes(client).includes(tag.value)) return false;
         if (minShare.value !== "0" && (metrics.missing || (metrics.total > 0 ? metrics.unsent / metrics.total * 100 : 0) < Number(minShare.value))) return false;
@@ -65,7 +65,7 @@ export function useClientFilters(clients, archiveGroup) {
         if (sortKey.value === "unsent") return (a.metrics.unsent - b.metrics.unsent) * direction;
         if (sortKey.value === "stage") return a.client.stage.localeCompare(b.client.stage, "ru") * direction;
         if (sortKey.value === "owner") return a.metrics.ownerName.localeCompare(b.metrics.ownerName, "ru") * direction;
-        if (sortKey.value === "promise") return String(a.client.promise ?? "").localeCompare(String(b.client.promise ?? "")) * direction;
+        if (sortKey.value === "promise") return String(a.calls.promise ?? "").localeCompare(String(b.calls.promise ?? "")) * direction;
         return a.client.name.localeCompare(b.client.name, "ru") * direction;
       });
   });

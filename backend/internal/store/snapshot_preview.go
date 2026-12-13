@@ -11,9 +11,10 @@ import (
 )
 
 var (
-	ErrStalePreview  = errors.New("snapshot preview is stale")
-	ErrEmptyImport   = errors.New("no valid rows to import")
-	ErrPartialImport = errors.New("partial import requires consent")
+	ErrSnapshotDateExists = errors.New("snapshot already exists for a period on this date")
+	ErrStalePreview       = errors.New("snapshot preview is stale")
+	ErrEmptyImport        = errors.New("no valid rows to import")
+	ErrPartialImport      = errors.New("partial import requires consent")
 )
 
 type SnapshotCommit struct {
@@ -48,6 +49,24 @@ func (s *Store) PreviewSnapshot(ctx context.Context, scope []string, date time.T
 	valid, problems, err := validateSnapshot(ctx, tx, scope, date, rows, parserErrors)
 	if err != nil {
 		return nil, nil, "", err
+	}
+
+	periods := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, row := range valid {
+		if !seen[row.PeriodCode] {
+			seen[row.PeriodCode] = true
+			periods = append(periods, row.PeriodCode)
+		}
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM slices s JOIN report_periods p ON p.id=s.period_id
+		WHERE s.slice_date=$1 AND p.label=ANY($2))`, date, periods).Scan(&exists); err != nil {
+		return nil, nil, "", err
+	}
+	if exists {
+		return nil, nil, "", ErrSnapshotDateExists
 	}
 	token, err := snapshotPreviewToken(ctx, tx, fingerprint)
 	return valid, problems, token, err

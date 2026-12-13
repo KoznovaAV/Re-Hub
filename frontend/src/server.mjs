@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,11 +31,25 @@ function staticPath(pathname) {
   return path.startsWith(prefix) ? path : null;
 }
 
+function htmlPolicy(body, path) {
+  const sources = [...body.toString("utf8").matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)]
+    .filter(([, code]) => code.trim())
+    .map(([, code]) => "'sha256-" + createHash("sha256").update(code.replace(/\r\n?/g, "\n")).digest("base64") + "'");
+  // The main UI compiles Vue templates in the browser.
+  if (path.endsWith("index.html")) sources.push("'unsafe-eval'");
+  return [
+    "default-src 'self'", "script-src 'self' " + sources.join(" "),
+    "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "object-src 'none'",
+    "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self'",
+  ].join("; ");
+}
+
 async function sendFile(response, path) {
   try {
     const body = await readFile(path);
     response.writeHead(200, {
       "Content-Type": mime[extname(path)] ?? "application/octet-stream",
+      ...(path.endsWith(".html") ? { "Content-Security-Policy": htmlPolicy(body, path) } : {}),
       "Cache-Control": "no-store",
     });
     response.end(body);
@@ -44,6 +59,8 @@ async function sendFile(response, path) {
 }
 
 createServer(async (request, response) => {
+  response.setHeader("X-Frame-Options", "DENY");
+  response.setHeader("X-Content-Type-Options", "nosniff");
   const url = new URL(request.url ?? "/", "http://localhost");
   const pathname = url.pathname;
 

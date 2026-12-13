@@ -2,8 +2,9 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/KoznovaAV/Re-Hub/backend/internal/store"
 	"net/http"
+
+	"github.com/KoznovaAV/Re-Hub/backend/internal/store"
 )
 
 // Read a page and its histories in bulk, avoiding a request per client.
@@ -12,7 +13,10 @@ func (s *Server) workspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, offset := parseLimit(r)
-	clients, total, err := s.store.ListClients(r.Context(), store.ListFilters{WorkOnly: !isAdmin(r), Limit: limit, Offset: offset, Sort: "external_id"})
+	clients, total, err := s.store.ListClients(r.Context(), store.ListFilters{
+		WorkOnly: !isAdmin(r), ExternalID: r.URL.Query().Get("external_id"),
+		Limit: limit, Offset: offset, Sort: "external_id",
+	})
 	if err != nil {
 		writeError(w, 500, "DB_ERROR", "Could not load workspace")
 		return

@@ -3,7 +3,7 @@ import { reactive } from "vue";
 
 export let TODAY = "2026-11-18";
 export function setToday(value){TODAY=value;}
-export const LATEST_PERIOD = "2026Q3";
+const DEMO_PERIOD = "2026Q3";
 
 export const periods = reactive([
   { code: "2025Q3", label: "III кв. 2025" },
@@ -58,7 +58,7 @@ export function daysBetween(from, to) {
   return Math.max(0, Math.round((a - b) / 86400000));
 }
 
-export function clientMetrics(client, selectedPeriod = LATEST_PERIOD) {
+export function clientMetrics(client, selectedPeriod = store.reportPeriod) {
   const history = client.history.filter(item => periodIndex(item.period) <= periodIndex(selectedPeriod)).sort((a,b)=>periodIndex(a.period)-periodIndex(b.period)||String(a.date).localeCompare(String(b.date)));
   const observations=history.filter(item=>item.period===selectedPeriod);
   const last=observations.at(-1)??history.at(-1)??null;
@@ -72,7 +72,8 @@ export function clientMetrics(client, selectedPeriod = LATEST_PERIOD) {
   const share=total>0?Math.round(unsent/total*100):null;
   const transferredPercent=total>0?Math.round(transferred/total*100):null;
   const delta=previous&&!missing?unsent-previous.unsent:null;
-  const callbackOn=callSummary(client).callbackOn;
+  const calls = callSummary(client, selectedPeriod);
+  const callbackOn = calls.callbackOn;
   const overdue=Boolean(callbackOn&&callbackOn<=TODAY);
   const overdueDays=overdue?daysBetween(TODAY,callbackOn):0;
   const beforeLast=history.filter(item=>item!==last&&item.observed!==false);
@@ -80,6 +81,7 @@ export function clientMetrics(client, selectedPeriod = LATEST_PERIOD) {
   let dynamics=missing?'Нет наблюдения':unsent===0?'Все документы переданы':repeated?'Повторный':!previous?'Новый':delta<0?'Уменьшается':delta>0?'Растёт':'Не меняется';
   return {
     history,
+    calls,
     last,
     previous,
     missing,
@@ -106,11 +108,28 @@ export const archiveGroups = [
   { key: "received", label: "Получены" },
 ];
 
-export function archiveCount(metrics, group) {
-  if (metrics.last?.period !== LATEST_PERIOD) return 0;
-  if (group === "waiting") return metrics.overdue ? 0 : metrics.unsent;
-  if (group === "overdue") return metrics.overdue ? metrics.unsent : 0;
-  return metrics.transferred ?? 0;
+export function matchesArchiveGroup(metrics, group) {
+  if (group === "all") return true;
+  if (metrics.missing) return false;
+  if (group === "received") return metrics.unsent === 0;
+  if (group === "waiting") return metrics.unsent > 0 && !metrics.overdue;
+  return group === "overdue" && metrics.unsent > 0 && metrics.overdue;
+}
+
+export function selectReportPeriod(period) {
+  store.reportPeriod = period;
+  store.explicitReportPeriod = Boolean(period);
+}
+
+export function defaultReportPeriod(options, dates) {
+  return options.findLast(({ code }) => dates[code])?.code || options.at(-1)?.code || "";
+}
+
+export function reportPeriodOptions() {
+  return periods.map(({ code, label }) => ({
+    value: code,
+    label: store.live && !store.periodDates[code] ? label + " · нет среза" : label,
+  }));
 }
 
 export function meterClass(share) {
@@ -132,8 +151,11 @@ export const store = reactive({
   live: false,
  actor: "admin",
  loading: false,
+ workspaceSyncError: '',
  periodDates: {},
- reportPeriod: LATEST_PERIOD,
+ reportPeriod: DEMO_PERIOD,
+ explicitReportPeriod: false,
+ snapshots: [],
   clients: [
     {
       id: "c1",

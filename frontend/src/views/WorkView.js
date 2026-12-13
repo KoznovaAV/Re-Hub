@@ -1,9 +1,8 @@
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import UiIcon from '../components/UiIcon.js';
 import { nextWorkAction, workCycle } from "../composables/work-cycle.mjs";
-import { callSummary } from "../composables/call-list.mjs";
 import { computed, defineComponent, reactive, ref } from "vue";
-import { clientMetrics, formatDate, store, periods, TODAY, accountDetails } from "../mock/data.js";
+import { clientMetrics, formatDate, store, selectReportPeriod, reportPeriodOptions, TODAY, accountDetails } from "../mock/data.js";
 import { takeClient, takeOverClient } from "../mock/api.js";
 import { pushToast } from "../composables/useToast.js";
 import UiSelect from "../components/UiSelect.js";
@@ -27,7 +26,7 @@ export default defineComponent({
     const tab = computed({ get: () => props.tab || (isAdmin.value ? "work" : "mine"), set: value => emit("update:tab", value) });
     const compactQueue = computed(() => ['due', 'completed'].includes(tab.value));
     const showOwner = computed(() => isAdmin.value || !compactQueue.value);
-    const period = computed({ get: () => store.reportPeriod, set: value => { store.reportPeriod = value; } });
+    const period = computed({ get: () => store.reportPeriod, set: selectReportPeriod });
     const tabs = [
       {value:"mine",label:"Мои клиенты"},
       { value: "work", label: "В работе" },
@@ -55,13 +54,8 @@ export default defineComponent({
       return query ? queue.filter(({client}) => [client.name,client.externalId,client.inn].some(value => String(value ?? '').toLowerCase().includes(query))) : queue;
     });
 
-    function lastInteraction(client) {
-      return client.events.find(event => ['call', 'email', 'comment'].includes(event.type))?.date ?? null;
-    }
-
-    function lastCall(client) {
-      const c=callSummary(client);
-      return `${c.status}; звонков: ${c.count}; недозвонов: ${c.missed}`;
+    function lastCall({ status, count, missed }) {
+      return `${status}; звонков: ${count}; недозвонов: ${missed}`;
     }
 
     async function take(row) {
@@ -86,17 +80,16 @@ export default defineComponent({
       tabs:computed(() => isAdmin.value ? tabs.filter(item => item.value !== "mine") : tabs),
       loading,
       isAdmin,
-      period, periodOptions:computed(() => periods.map(item => ({ value:item.code, label:item.label }))),
+      period, periodOptions: computed(reportPeriodOptions),
       freeRows,
       dueCount:computed(() => dueRows.value.length),
       ...useTablePage(current,[tab,search,period]), search, current,
       mineCount:computed(() => workRows.value.filter(ownOrAdmin).length),
       emptyTitle:computed(() => ({ due:'Нет действий на сегодня', completed:'Завершённых обзвонов за период нет' })[tab.value] ?? 'Нет клиентов в работе'),
-      lastInteraction,
       lastCall,
       take,
       takeOver,
-      formatDate, callSummary,
+      formatDate,
     };
   },
   template: `
@@ -114,10 +107,11 @@ export default defineComponent({
         <article class="metric"><span class="metric-icon amber"><UiIcon name="inbox"/></span><span>Свободно в пуле</span><b>{{freeRows.length}}</b></article>
         <article class="metric"><span class="metric-icon slate"><UiIcon name="clients"/></span><span>Требует действия</span><b>{{dueCount}}</b></article>
       </div>
-      <div class="queue-tabs"><UiTabs v-model="tab" :tabs="tabs"/>
+      <div class="queue-tabs"><UiTabs v-model="tab" :tabs="tabs" group="work" label="Очереди обзвона"/>
         <input v-model="search" class="input queue-search" type="search" aria-label="Поиск в очереди" placeholder="Название, ИНН или код КЦР"/>
       </div>
       <p v-if="search" class="slice-line" aria-live="polite">Найдено: {{current.length}}</p>
+      <div id="work-panel" role="tabpanel" :aria-labelledby="'work-tab-' + tab" tabindex="0">
       <div v-if="tab !== 'free'" class="card">
         <div class="table-wrap">
           <table :class="['table table--compact', compactQueue ? 'work-summary-table' : 'table--wide']">
@@ -148,11 +142,11 @@ export default defineComponent({
                   <div class="table__secondary">{{ formatDate(row.next?.date || row.cycle.event.date) }}<template v-if="tab === 'completed'"> · {{ row.cycle.event.author }}</template></div>
                 </td>
                 <template v-else>
-                  <td>{{ lastInteraction(row.client) ? formatDate(lastInteraction(row.client)) : '—' }}</td>
-                  <td>{{ lastCall(row.client) }}</td>
+                  <td>{{ formatDate(row.metrics.calls.lastInteraction) }}</td>
+                  <td>{{ lastCall(row.metrics.calls) }}</td>
                   <td class="table__num">
-                    {{ row.client.promise ? formatDate(row.client.promise) : '—' }}
-                    <div v-if="callSummary(row.client).callbackOn">Перезвонить: {{ formatDate(callSummary(row.client).callbackOn) }}</div>
+                    {{ formatDate(row.metrics.calls.promise) }}
+                    <div v-if="row.metrics.calls.callbackOn">Перезвонить: {{ formatDate(row.metrics.calls.callbackOn) }}</div>
                   </td>
                   <td><UiBadge :tone="row.client.stage === 'В работе' ? 'accent' : 'warning'">{{ row.client.stage }}</UiBadge></td>
                 </template>
@@ -199,7 +193,7 @@ export default defineComponent({
                 <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.total ?? '—') }}</td>
                 <td class="table__num">{{ row.metrics.missing ? '—' : (row.metrics.transferred ?? '—') }}</td>
                 <td class="table__num">{{ row.metrics.missing || row.metrics.share == null ? '—' : row.metrics.share + '%' }}</td>
-                <td class="table__num">{{ row.client.promise ? formatDate(row.client.promise) : '—' }}</td>
+                <td class="table__num">{{ formatDate(row.metrics.calls.promise) }}</td>
                 <td><UiBadge tone="warning">{{ row.client.stage }}</UiBadge></td>
                 <td class="text-right">
                   <UiButton v-if="!isAdmin" size="sm" :loading="loading[row.client.id]" @click.stop="take(row)">Взять в работу</UiButton>
@@ -214,6 +208,7 @@ export default defineComponent({
         </div>
       </div>
       <TablePager v-model:page="page" :pages="pages" :total="current.length" :size="size"/>
+      </div>
     </main>
   `,
 });

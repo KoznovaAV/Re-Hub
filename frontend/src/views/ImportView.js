@@ -1,7 +1,7 @@
 import TablePager, { useTablePage } from '../components/TablePager.js';
 import UiIcon from '../components/UiIcon.js';
 import {buildErrorsCsv, buildMissingClientsCsv, missingClients, importErrorCell, importErrorHelp} from "../composables/import-errors.mjs";
-import {upload,reloadWorkspace,actorIDs} from "../composables/live-api.js";
+import {upload,reloadWorkspace,actorIDs,request} from "../composables/live-api.js";
 import { computed, defineComponent, ref } from "vue";
 import { importClients, importSlice, confirmClients, confirmSlice } from "../mock/api.js";
 import { TODAY, formatDate, periodLabel, store, users, accountDetails, periods } from "../mock/data.js";
@@ -78,6 +78,24 @@ export default defineComponent({
     const fileInput = ref(null);
     const isAdmin = computed(() => accountDetails(props.actor)?.role === "admin");
     const acceptPartial = ref(false);
+    const importHistory = ref(null);
+    const historyError = ref('');
+    const historyBusy = ref(false);
+    const historyPage = ref(1);
+    const historySize = 20;
+    async function loadHistory(page = 1) {
+      if (historyBusy.value) return;
+      historyBusy.value = true;
+      historyError.value = '';
+      try {
+        importHistory.value = await request('/imports?limit=' + historySize + '&offset=' + (page - 1) * historySize);
+        historyPage.value = page;
+      } catch (error) {
+        historyError.value = error.message;
+      } finally {
+        historyBusy.value = false;
+      }
+    }
     const canConfirm = computed(() => (!result.value?.errors.length || acceptPartial.value) && step.value === "preview" && result.value && !result.value.fatal && currentPreview.value && (!live || result.value.rows.length > 0) && !loading.value);
 
     const tabs = [
@@ -188,6 +206,7 @@ export default defineComponent({
             accepted: counters.rows_ok, errors: counters.rows_errors,
           };
           step.value = "done";
+          if (importHistory.value) void loadHistory();
           pushToast("Импорт завершён", `Принято строк: ${counters.rows_ok}. Ошибок: ${counters.rows_errors}.`);
           try {
             await reloadWorkspace();
@@ -234,8 +253,7 @@ export default defineComponent({
       if (fileInput.value) fileInput.value.value = "";
     }
 
-    async function downloadErrors() {
-      const importId = result.value?.importId;
+    async function downloadErrors(importId = result.value?.importId) {
       if (store.live && importId) {
         try {
           const actor = store.actor;
@@ -305,6 +323,7 @@ export default defineComponent({
       confirm,
       reset,
       downloadErrors,
+      importHistory, historyError, historyBusy, historyPage, historySize, loadHistory, periodLabel,
       formatDate,
       TODAY,
       emit,
@@ -345,11 +364,11 @@ export default defineComponent({
         </div>
        </div>
         <div class="row row--between section">
-          <UiTabs :model-value="tab" :tabs="tabs" @update:model-value="switchTab" />
+          <UiTabs :model-value="tab" :tabs="tabs" group="import" label="Тип файла" @update:model-value="switchTab" />
           <span class="small muted">{{ useMapping ? "Свой формат XLSX" : "Стандартный формат XLSX" }}</span>
         </div>
 
-        <div class="grid grid--sidebar section">
+        <div id="import-panel" class="grid grid--sidebar section" role="tabpanel" :aria-labelledby="'import-tab-' + tab" tabindex="0">
           <div class="stack stack--lg">
             <UiCard v-if="step === 'idle'" title="Загрузка файла" subtitle="Перетащите файл или выберите на диске">
               <div v-if="fileError" class="callout callout--danger section" role="alert">
@@ -397,7 +416,7 @@ export default defineComponent({
               <TablePager v-model:page="errorPage" :pages="errorPages" :total="result.errors.length" :size="size"/>
               <template #footer>
                 <UiButton variant="secondary" @click="reset">Выбрать другой файл</UiButton>
-                <UiButton variant="primary" @click="downloadErrors">Скачать проблемные строки</UiButton>
+                <UiButton variant="primary" @click="downloadErrors()">Скачать проблемные строки</UiButton>
               </template>
             </UiCard>
 
@@ -421,7 +440,7 @@ export default defineComponent({
               <div v-if="unmatched.length" class="callout callout--warning section">
                 <div class="stack">
                   <strong>ID без пары в справочнике: {{ unmatched.length }}</strong>
-                  <p>Передайте список поставщику для сверки. Дополните справочник подтверждёнными ID и снова проверьте срез с той же датой.</p>
+                  <p>Передайте список поставщику для сверки. Дополните справочник подтверждёнными ID до сохранения среза.</p>
                   <div class="row"><UiButton size="sm" @click="downloadUnmatched">Скачать список для сверки</UiButton></div>
                 </div>
               </div>
@@ -438,9 +457,9 @@ export default defineComponent({
                       <th>Строка</th>
                       <th>ID клиента</th>
                       <th v-if="tab === 'slice'">Период</th>
-                      <th>Клиент</th>
-                      <th>Всего</th>
-                      <th>Не передано</th>
+                      <th v-if="tab === 'clients'">Клиент</th>
+                      <th v-if="tab === 'slice'">Всего</th>
+                      <th v-if="tab === 'slice'">Не передано</th>
                       <th>Статус</th>
                     </tr>
                   </thead>
@@ -449,12 +468,12 @@ export default defineComponent({
                       <td class="mono">{{ row.row }}</td>
                       <td class="mono">{{ row.externalId }}</td>
                       <td v-if="tab === 'slice'">{{ row.period ?? '—' }}</td>
-                      <td>
-                        <div class="table__primary">{{ row.name }}</div>
-                        <div v-if="row.inheritedTotal" class="table__secondary">Всего унаследовано: {{ row.inheritedTotal }}</div>
+                      <td v-if="tab === 'clients'">{{ row.name || 'Клиент ' + row.externalId }}</td>
+                      <td v-if="tab === 'slice'">
+                        {{ row.total ?? row.inheritedTotal ?? '—' }}
+                        <div v-if="row.inherited" class="table__secondary">Унаследовано</div>
                       </td>
-                      <td>{{ row.total ?? row.inheritedTotal ?? '—' }}</td>
-                      <td>{{ row.unsent ?? '—' }}</td>
+                      <td v-if="tab === 'slice'">{{ row.unsent ?? '—' }}</td>
                       <td>
                         <UiBadge :tone="row.status === 'error' ? 'danger' : row.action === 'create' ? 'accent' : 'success'">
                           {{ row.status === 'error' ? 'Ошибка' : row.action === 'create' ? 'Создать' : 'Обновить' }}
@@ -470,7 +489,7 @@ export default defineComponent({
               <div v-if="result.errors.length" class="section">
                 <div class="section__header">
                   <div class="section__title"><h2>Ошибки</h2><span class="section__count">{{ result.errors.length }}</span></div>
-                  <UiButton size="sm" variant="secondary" @click="downloadErrors">Скачать CSV</UiButton>
+                  <UiButton size="sm" variant="secondary" @click="downloadErrors()">Скачать CSV</UiButton>
                 </div>
                 <div class="table-wrap">
                   <table class="table">
@@ -496,7 +515,7 @@ export default defineComponent({
             </UiCard>
 
             <UiCard v-if="step === 'done'" title="Импорт завершён" :subtitle="live ? 'Данные сохранены' : 'Изменения применены к демо-базе'">
- <UiButton v-if="result?.errors?.length" variant="secondary" @click="downloadErrors">Скачать проблемные строки</UiButton>
+ <UiButton v-if="result?.errors?.length" variant="secondary" @click="downloadErrors()">Скачать проблемные строки</UiButton>
               <div class="callout callout--accent section">
                 <div class="callout__icon">✓</div>
                 <div>
@@ -543,6 +562,32 @@ export default defineComponent({
             </UiCard>
           </div>
         </div>
+        <details v-if="live" class="card section" @toggle="$event.target.open && loadHistory()">
+          <summary>История импорта</summary>
+          <p v-if="historyBusy" role="status">Загружаем историю…</p>
+          <div v-if="historyError" role="alert">{{ historyError }}
+            <UiButton size="sm" @click="loadHistory(historyPage)">Повторить</UiButton>
+          </div>
+          <template v-if="importHistory">
+            <div class="table-wrap">
+              <table class="table table--compact">
+                <thead><tr><th>Дата загрузки</th><th>Файл</th><th>Период</th><th>Принято</th><th>Ошибки</th></tr></thead>
+                <tbody>
+                  <tr v-for="job in importHistory.data" :key="job.id">
+                    <td>{{ formatDate(job.created_at.slice(0, 10)) }}</td>
+                    <td><span class="table__primary">{{ job.file_name }}</span><div class="table__secondary">{{ job.kind === 'clients' ? 'Справочник' : 'Срез' }}</div></td>
+                    <td>{{ job.period_scope.map(periodLabel).join(', ') || '—' }}</td>
+                    <td>{{ job.rows_ok }}</td>
+                    <td><UiButton v-if="job.rows_errors" size="sm" @click="downloadErrors(job.id)">CSV ({{ job.rows_errors }})</UiButton><span v-else>0</span></td>
+                  </tr>
+                  <tr v-if="!importHistory.data.length"><td colspan="5">Сохранённых импортов пока нет.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <TablePager :page="historyPage" :pages="Math.ceil(importHistory.meta.total / historySize)"
+              :total="importHistory.meta.total" :size="historySize" @update:page="loadHistory" />
+          </template>
+        </details>
       </template>
     </div>
   `,

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -97,18 +98,15 @@ func (s *Store) CommitSnapshot(ctx context.Context, fileName, sourceProfile stri
 
 		sliceID := sliceIDs[row.PeriodCode]
 		if sliceID == "" {
-			date := snapshotDate
-			if date.IsZero() {
-				date = time.Now()
-			}
-			if err := tx.QueryRow(ctx, `
+			err := tx.QueryRow(ctx, `
 				INSERT INTO slices (period_id, slice_date, uploaded_by, file_name, source_profile)
 				VALUES ($1::uuid, $2::date, NULLIF($3, '')::uuid, $4, $5)
-				ON CONFLICT (period_id, slice_date) DO UPDATE
-				SET uploaded_by = COALESCE(EXCLUDED.uploaded_by, slices.uploaded_by),
-					file_name = COALESCE(EXCLUDED.file_name, slices.file_name),
-					source_profile = COALESCE(EXCLUDED.source_profile, slices.source_profile)
-				RETURNING id::text`, periodID, date, userID, fileName, sourceProfile).Scan(&sliceID); err != nil {
+				ON CONFLICT (period_id, slice_date) DO NOTHING
+				RETURNING id::text`, periodID, snapshotDate, userID, fileName, sourceProfile).Scan(&sliceID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrSnapshotDateExists
+			}
+			if err != nil {
 				return nil, fmt.Errorf("create slice %s: %w", row.PeriodCode, err)
 			}
 			sliceIDs[row.PeriodCode] = sliceID
@@ -116,16 +114,9 @@ func (s *Store) CommitSnapshot(ctx context.Context, fileName, sourceProfile stri
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO slice_records (slice_id, client_id, total_docs, not_sent_docs, source_sheet, source_row, raw_external_id, total_source_record_id)
-			VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), NULLIF($6, 0), $7, NULLIF($8, '')::uuid)
-			ON CONFLICT (slice_id, client_id) DO UPDATE
-			SET total_docs = EXCLUDED.total_docs,
-				not_sent_docs = EXCLUDED.not_sent_docs,
-				source_sheet = EXCLUDED.source_sheet,
-				source_row = EXCLUDED.source_row,
-				raw_external_id = EXCLUDED.raw_external_id,
- total_source_record_id = EXCLUDED.total_source_record_id`,
+			VALUES ($1::uuid, $2::uuid, $3, $4, NULLIF($5, ''), NULLIF($6, 0), $7, NULLIF($8, '')::uuid)`,
 			sliceID, clientID, row.TotalDocs, row.NotSent, row.Sheet, row.Row, row.ExternalID, row.TotalSourceID); err != nil {
-			return nil, fmt.Errorf("upsert slice record %s/%s: %w", row.ExternalID, row.PeriodCode, err)
+			return nil, fmt.Errorf("insert slice record %s/%s: %w", row.ExternalID, row.PeriodCode, err)
 		}
 		rowsOK++
 	}
@@ -162,6 +153,7 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 	if err := lockImports(ctx, tx); err != nil {
 		return nil, err
 	}
+	rows, domainErrors := ValidateClientRows(rows)
 	if len(rows) == 0 {
 		return nil, ErrEmptyImport
 	}
@@ -174,7 +166,6 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		sourceKeyMode = "anonymous"
 	}
 
-	rows, domainErrors := ValidateClientRows(rows)
 	created, updated, rowsOK := 0, 0, 0
 	importErrors := append(append([]ParsedError{}, parserErrors...), domainErrors...)
 	for _, row := range rows {
@@ -186,16 +177,17 @@ func (s *Store) SaveClients(ctx context.Context, fileName, userID, sourceKeyMode
 		var clientID string
 		var inserted bool
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO clients (external_id, name, excluded, inactive, stage, source_key_mode, contact_details, updated_at)
-			VALUES ($1, $2, COALESCE($3::boolean,false), NOT COALESCE($4::boolean,true), 'Не в работе', $5, $6, NOW())
+			INSERT INTO clients (external_id, name, excluded, inactive, stage, source_key_mode, contact_details, joined_on, updated_at)
+			VALUES ($1, $2, COALESCE($3::boolean,false), NOT COALESCE($4::boolean,true), 'Не в работе', $5, $6, $8::text::date, NOW())
 			ON CONFLICT (external_id) DO UPDATE
 			SET name = CASE WHEN $7 THEN EXCLUDED.name ELSE clients.name END,
 				contact_details = COALESCE(EXCLUDED.contact_details, clients.contact_details),
+				joined_on = COALESCE(EXCLUDED.joined_on, clients.joined_on),
 				excluded = COALESCE($3::boolean,clients.excluded),
 				inactive = NOT COALESCE($4::boolean,NOT clients.inactive),
 				updated_at = NOW()
 			RETURNING id::text, (xmax = 0) AS inserted`,
-			row.ExternalID, name, row.Excluded, row.Active, sourceKeyMode, row.ContactDetails, row.Name != "").Scan(&clientID, &inserted); err != nil {
+			row.ExternalID, name, row.Excluded, row.Active, sourceKeyMode, row.ContactDetails, row.Name != "", row.JoinedOn).Scan(&clientID, &inserted); err != nil {
 			return nil, fmt.Errorf("upsert client %s: %w", row.ExternalID, err)
 		}
 		if inserted {
@@ -300,6 +292,39 @@ func insertErrors(ctx context.Context, tx pgx.Tx, importID string, errorsList []
 		}
 	}
 	return nil
+}
+
+type ImportJob struct {
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"`
+	FileName    string    `json:"file_name"`
+	PeriodScope []string  `json:"period_scope"`
+	CreatedAt   time.Time `json:"created_at"`
+	RowsOK      int       `json:"rows_ok"`
+	RowsErrors  int       `json:"rows_errors"`
+}
+
+func (s *Store) ListImportJobs(ctx context.Context, limit, offset int) ([]ImportJob, int, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback(ctx)
+	var total int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM import_jobs").Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id::text, kind, file_name, period_scope, created_at, rows_ok, rows_errors
+		FROM import_jobs ORDER BY created_at DESC, id DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	jobs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ImportJob])
+	if err != nil {
+		return nil, 0, err
+	}
+	return jobs, total, tx.Commit(ctx)
 }
 
 // ImportExists reports whether an import_jobs row is present.

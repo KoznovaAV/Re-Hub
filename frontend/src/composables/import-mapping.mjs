@@ -1,6 +1,6 @@
 export const emptyLayout = () => ({
   sheet: '', headerRow: 1, keyMode: 'anonymous', externalId: '',
-  name: '', contact: '', tags: '', excluded: '', inactive: '', total: '', unsent: '', period: '', newPeriod: '',
+  name: '', contact: '', joinedOn: '', tags: '', excluded: '', inactive: '', total: '', unsent: '', period: '', newPeriod: '',
 });
 
 export function mappedImportContext(kind, layout) {
@@ -10,7 +10,7 @@ export function mappedImportContext(kind, layout) {
   const columns = snapshot
     ? { external_id: column(layout.externalId), total_docs: column(layout.total), unsent_docs: column(layout.unsent) }
     : { [keyMode === 'kcr' ? 'kcr_code' : 'anonymous_id']: column(layout.externalId), name: column(layout.name), contact_details: column(layout.contact),
-        tags: column(layout.tags), excluded: column(layout.excluded), inactive: column(layout.inactive) };
+        joined_on: column(layout.joinedOn), tags: column(layout.tags), excluded: column(layout.excluded), inactive: column(layout.inactive) };
   const sheet = layout.sheet.trim();
   const header = Number(layout.headerRow);
   if (!sheet || sheet.length > 31) throw new Error('Укажите точное название листа Excel.');

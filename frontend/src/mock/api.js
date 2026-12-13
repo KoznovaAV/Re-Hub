@@ -1,6 +1,6 @@
-import {mutateClient,request,reloadWorkspace,actorIDs} from "../composables/live-api.js";
+import {mutateClient,request,syncCommittedChange,actorIDs} from "../composables/live-api.js";
 import { eligibleForCall } from "../composables/call-list.mjs";
-import { store, users, TODAY, LATEST_PERIOD, clientMetrics } from "./data.js";
+import { store, users, TODAY, clientMetrics } from "./data.js";
 import { cycleTitle, workCycle } from "../composables/work-cycle.mjs";
 
 const wait = (ms = 650) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -70,7 +70,7 @@ export async function takeOverClient(clientId, actorId) {
 }
 
 export async function addEvent(clientId, payload, actorId) {
- if(store.live)return mutateClient(clientId,"/events",{event_type:payload.type,result:payload.result,comment:payload.comment,event_date:payload.date,period_code:payload.type==='call'?store.reportPeriod:undefined,promised_at:payload.promise,promise_label:payload.promiseLabel,callback_on:payload.callbackOn},actorId);
+ if(store.live)return mutateClient(clientId,"/events",{event_type:payload.type,result:payload.result,comment:payload.comment,event_date:payload.date,period_code:store.reportPeriod || undefined,promised_at:payload.promise,promise_label:payload.promiseLabel,callback_on:payload.callbackOn},actorId);
 
   await wait(100);
   const client=store.clients.find(c=>c.id===clientId);
@@ -91,7 +91,7 @@ export async function addEvent(clientId, payload, actorId) {
     title:call?'Звонок':payload.type==='email'?'Письмо':'Комментарий',
     text:payload.comment||(call?payload.result:'Без комментария'),author:userOf(actorId).name,
     result:call?payload.result:null,promise:call&&payload.result==='Обещание'?payload.promise:null,
-    callbackOn:call&&payload.result==='Перенос'?payload.callbackOn:null,period:call?store.reportPeriod:null};
+    callbackOn:call&&payload.result==='Перенос'?payload.callbackOn:null,period:store.reportPeriod || null};
   client.events.unshift(event);
  client.events.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   if(event.promise&&!client.events.some(e=>e!==event&&e.promise&&e.date>event.date))client.promise=event.promise;
@@ -122,7 +122,7 @@ export async function changeWorkCycle(id, period, action, actor) {
 }
 
 export async function addToPool(ids,actor=store.actor) {
- if(store.live){try{const result=await request('/pool',{method:'POST',body:{ids:ids.map(id=>store.clients.find(c=>c.id===id)?.externalId).filter(Boolean),period:store.reportPeriod},actor});await reloadWorkspace();return {ok:true,...result};}catch(e){return {ok:false,message:e.message};}}
+ if(store.live){try{const result=await request('/pool',{method:'POST',body:{ids:ids.map(id=>store.clients.find(c=>c.id===id)?.externalId).filter(Boolean),period:store.reportPeriod},actor});await syncCommittedChange();return {ok:true,...result};}catch(e){return {ok:false,message:e.message};}}
 
  if(actor!=='admin')return {ok:false,message:'Только администратор готовит пул'};
   await wait(380);

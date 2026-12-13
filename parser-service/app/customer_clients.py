@@ -41,6 +41,7 @@ HEADER_FIELDS = {
     # Сохраняем контактную строку целиком, не выдавая ее за название клиента.
     "контакты": "contact_details",
     "название": "name",
+    "дата подключения": "joined_on",
 }
 
 
@@ -58,8 +59,13 @@ def raw_directory_columns(titles):
         return None
     if any(titles.count(title) != 1 for title in RAW_DIRECTORY_HEADERS):
         return None
-    return {"anonymous_id": 0, "kcr_code": 1, "name": titles.index("название"),
-            "active": titles.index("действует ли кцр")}
+    columns = {"anonymous_id": 0, "kcr_code": 1, "name": titles.index("название"),
+               "active": titles.index("действует ли кцр")}
+    if titles.count("дата подключения") > 1:
+        return None
+    if "дата подключения" in titles:
+        columns["joined_on"] = titles.index("дата подключения")
+    return columns
 
 
 def active_from(cell):
@@ -127,6 +133,24 @@ def text_from(cell, *, as_key=False):
     if type(value) in (int, float) and math.isfinite(value):
         return None, "KEY_MUST_BE_TEXT" if as_key else "TEXT_REQUIRED"
     return None, "TEXT_REQUIRED"
+
+
+def joined_on_from(cell):
+    if cell.data_type in {"f", "e"}:
+        return None, "FORMULA_OR_ERROR_NOT_ALLOWED"
+    value = cell.value
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    if isinstance(value, datetime):
+        return value.date().isoformat(), None
+    if isinstance(value, date):
+        return value.isoformat(), None
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value.strip()):
+        try:
+            return date.fromisoformat(value.strip()).isoformat(), None
+        except ValueError:
+            pass
+    return None, "INVALID_JOINED_ON"
 
 
 def bool_from(cell):
@@ -295,7 +319,8 @@ def parse_file(file_path, context):
 
             for field, read in (("tags", tags_from), ("excluded", bool_from),
                                 ("inactive", bool_from), ("active", active_from),
-                                ("contact_details", text_from), ("name", text_from)):
+                                ("contact_details", text_from), ("name", text_from),
+                                ("joined_on", joined_on_from)):
                 if field in columns:
                     take(field, read)
 
@@ -356,7 +381,7 @@ def parse_file(file_path, context):
                 continue
 
             data = {"external_id": external_id}
-            for field in ("name", "contact_details"):
+            for field in ("name", "contact_details", "joined_on"):
                 if values.get(field) is not None:
                     data[field] = values[field]
             if values.get("tags") is not None:

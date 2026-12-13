@@ -1,9 +1,15 @@
 export function callSummary(client, period = null) {
   const unknownPeriod = Boolean(period && (client.events ?? []).some(e => e.type === 'call' && !e.period));
   const calls = (client.events ?? []).filter(e => e.type === 'call' && (!period || e.period === period));
-  const last = [...calls].sort((a,b) => String(b.date).localeCompare(String(a.date)))[0];
+  calls.sort((a, b) => String(b.date).localeCompare(String(a.date)) ||
+    String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  const last = calls[0];
+  const promise = calls.find(event => event.promise)?.promise ?? null;
+  const lastInteraction = period
+    ? (client.events ?? []).find(event => event.period === period && ['call', 'email', 'comment'].includes(event.type))?.date
+    : last?.date;
   return { unknownPeriod, count: calls.length, missed: calls.filter(e => e.result === 'Недозвон').length,
-    status: (last?.result === 'Не тот контакт' ? 'Не тот администратор' : last?.result) ?? (unknownPeriod ? 'Период прежних звонков не указан' : 'Не звонили'), lastDate: last?.date ?? null, callbackOn: last?.callbackOn ?? null };
+    status: (last?.result === 'Не тот контакт' ? 'Не тот администратор' : last?.result) ?? (unknownPeriod ? 'Период прежних звонков не указан' : 'Не звонили'), lastDate: last?.date ?? null, lastInteraction: lastInteraction ?? null, callbackOn: last?.callbackOn ?? null, promise };
 }
 export function eligibleForCall(client, period, latestDate=null) {
   const observations=[...client.history].filter(item=>item.period===period).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
