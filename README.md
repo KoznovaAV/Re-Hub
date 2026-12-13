@@ -1,142 +1,59 @@
 <h1 align="center">Re:Hub</h1>
 
-<p align="center">
-  Re:Hub помогает команде КЦР собрать список обзвона по оригиналам документов,<br>
-  распределить клиентов и сохранить результаты звонков.
-</p>
+<p align="center">Рабочее пространство КЦР для обзвона по оригиналам документов</p>
 
 <p align="center">
-  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/KoznovaAV/Re-Hub/ci.yml?branch=main&amp;style=for-the-badge&amp;logo=github&amp;label=CI&amp;labelColor=6748BD&amp;logoColor=white"></a>
-  <a href="frontend/"><img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-236A57?style=for-the-badge&amp;labelColor=158466&amp;logo=vuedotjs&amp;logoColor=white"></a>
-  <a href="backend/"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-106382?style=for-the-badge&amp;labelColor=187993&amp;logo=go&amp;logoColor=white"></a>
-  <a href="parser-service/"><img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-8E441B?style=for-the-badge&amp;labelColor=AB541F&amp;logo=python&amp;logoColor=white"></a>
-  <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-3E4991?style=for-the-badge&amp;labelColor=515DB5&amp;logo=postgresql&amp;logoColor=white"></a>
+  <a href="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml"><img alt="GitHub Actions" src="https://github.com/KoznovaAV/Re-Hub/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
 <p align="center">
   <a href="#запуск">Запуск</a> ·
-  <a href="#загрузка-тестовых-данных">Тестовые данные</a> ·
-  <a href="#техническая-проверка">Техническая проверка</a> ·
-  <a href="docs/scenarios/sprint5-demo.md#репетиция-и-показ">Сценарий показа и план Б</a>
+  <a href="#загрузка-тестовых-данных">Данные XLSX</a> ·
+  <a href="#техническая-проверка">Приёмка</a> ·
+  <a href="#архитектура">Архитектура</a>
 </p>
 
-<p align="center">
-  <a href="reports/qa/workspace/sprint5-dashboard.webp"><img src="reports/qa/workspace/sprint5-dashboard.webp" width="48%" alt="Главная Re:Hub в светлой теме"></a>
-  <a href="reports/qa/workspace/sprint5-dashboard-dark.webp"><img src="reports/qa/workspace/sprint5-dashboard-dark.webp" width="48%" alt="Главная Re:Hub в тёмной теме"></a>
-</p>
+[![Главная Re:Hub со сводкой по документам и очередью обзвона](reports/qa/workspace/sprint5-dashboard.webp)](reports/qa/workspace/README.md)
 
-<p align="center"><sub>Светлая и тёмная темы на одном синтетическом наборе. Нажмите на скриншот, чтобы увеличить.</sub></p>
-
-## Что умеет Re:Hub
-
-| Администратор | Оператор |
-|---|---|
-| Загружает справочник и срез XLSX, проверяет их перед сохранением. | Берёт клиента из общего пула или работает с назначенными. |
-| Выбирает период и фильтры, выгружает список CSV и распределяет клиентов. Квоты можно задать поровну или вручную, в том числе назначить выбранных клиентов одному оператору. | Фиксирует звонок, договорённость и дату следующего контакта. При подтверждённом нулевом остатке завершает обзвон за период. |
-| Просматривает работу за день, управляет аккаунтами операторов, ведёт претензии и санкции. | Просматривает историю срезов и взаимодействий, передаёт клиента коллеге, готовит письмо по шаблону и отмечает отправку. |
+Администратор загружает справочник и срез XLSX, отбирает клиентов и распределяет обзвон. Оператор работает со своей очередью и фиксирует результат звонка. Администратор видит историю клиента и работу операторов за день.
 
 ## Запуск
 
-Инструкция подходит для Windows, macOS и Linux. Для проверки используется [коммит 46f0df6](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3). Нужны Git, запущенный Docker и Compose v2. На Windows и macOS Compose входит в Docker Desktop. На Linux подойдёт Docker Engine с плагином Compose. [Установка Compose](https://docs.docker.com/compose/install/)
+**[Инструкция для Windows, macOS и Linux](docs/review.md#запуск)**
 
-### 1. Скачать и запустить
+Для приёмки используйте [коммит `46f0df6`](https://github.com/KoznovaAV/Re-Hub/commit/46f0df64e5dd7650c09f3e69dece082bf5d816b3). Нужны Git и Docker Compose v2. В инструкции есть общие команды запуска и отдельные блоки задания паролей для PowerShell и Bash. Интерфейс откроется на [127.0.0.1:3012](http://127.0.0.1:3012/).
 
-Откройте терминал в любой удобной папке. Эти команды одинаковы для PowerShell и Bash.
-
-```text
-git --version
-docker compose version
-docker info --format '{{.ServerVersion}}'
-git clone https://github.com/KoznovaAV/Re-Hub.git rehub-review
-cd rehub-review
-git switch --detach 46f0df64e5dd7650c09f3e69dece082bf5d816b3
-```
-
-Создайте текстовый файл `.env` рядом с `docker-compose.yml` и вставьте четыре строки. На Windows проверьте, что имя файла заканчивается на `.env`.
-
-```dotenv
-WEB_PORT=3012
-BACKEND_PORT=8082
-REHUB_AUTH_MODE=session
-REHUB_SECURE_COOKIE=false
-```
-
-```text
-docker compose -p rehub-review-01 up --build -d --wait
-docker compose -p rehub-review-01 ps
-```
-
-Первый запуск с новым именем проекта Compose создаёт отдельный том PostgreSQL. В базе есть тестовые учётные записи, а список клиентов пуст. XLSX загружаются вручную через веб-интерфейс.
-
-### 2. Задать пароли
-
-Придумайте отдельные тестовые пароли для `admin`, `operator-a` и `operator-b`. Используйте от 12 до 256 символов ASCII. Выберите команды для своего терминала.
-
-<details>
-<summary>Windows, PowerShell</summary>
-
-```powershell
-foreach ($login in @('admin', 'operator-a', 'operator-b')) {
-    $password = Read-Host "Тестовый пароль для $login" -AsSecureString
-    try {
-        [System.Net.NetworkCredential]::new('', $password).Password |
-            docker compose -p rehub-review-01 exec -T backend rehub-api set-password $login
-        if ($LASTEXITCODE -ne 0) { throw "Не удалось задать пароль для $login" }
-    } finally {
-        Remove-Variable password
-    }
-}
-```
-
-</details>
-
-<details>
-<summary>macOS или Linux, Bash</summary>
-
-Если открыт другой терминальный интерпретатор, сначала выполните `bash`.
-
-```bash
-for login in admin operator-a operator-b; do
-    read -r -s -p "Тестовый пароль для $login: " password || break
-    printf '\n'
-    if ! printf '%s' "$password" | docker compose -p rehub-review-01 exec -T backend rehub-api set-password "$login"; then
-        unset password
-        break
-    fi
-    unset password
-done
-```
-
-</details>
-
-Откройте [проверку состояния](http://127.0.0.1:3012/health), затем [интерфейс Re:Hub](http://127.0.0.1:3012/). Войдите как `admin` и откройте «Клиенты». До импорта список должен быть пуст.
+При первом запуске с новым именем проекта Compose список клиентов пуст. Проверяющий загружает синтетический набор вручную через «Импорт данных».
 
 ## Загрузка тестовых данных
 
-Откройте «Импорт данных» под `admin`. Все три XLSX уже есть в клоне, в каталоге `contracts/testing/h00/s1-s8/`. Их можно скачать и отдельно. [Синтетический набор](https://github.com/KoznovaAV/Re-Hub/tree/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8)
-
-| Порядок | Вкладка | Файл | Дата среза |
-|---|---|---|---|
-| 1 | Клиенты | [clients.xlsx](https://github.com/KoznovaAV/Re-Hub/blob/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8/clients.xlsx) | — |
-| 2 | Срез | [snapshot_1.xlsx](https://github.com/KoznovaAV/Re-Hub/blob/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8/snapshot_1.xlsx) | 29.09.2026 |
-| 3 | Срез | [snapshot_2.xlsx](https://github.com/KoznovaAV/Re-Hub/blob/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8/snapshot_2.xlsx) | 20.10.2026 |
-
-В каждом случае проверьте предпросмотр и нажмите «Подтвердить импорт». Справочник добавит 30 клиентов. Чтобы проверить, как второй срез меняет историю, сначала откройте карточку после первого среза, а затем загрузите второй. [Состав и контрольные случаи набора](contracts/testing/h00/s1-s8/manifest.json)
+В клоне файлы находятся в `contracts/testing/h00/s1-s8/`. Сначала загрузите `clients.xlsx` на вкладке «Клиенты», затем `snapshot_1.xlsx` и `snapshot_2.xlsx` на вкладке «Срез». В наборе 30 клиентов. [Файлы, даты срезов и порядок загрузки](docs/review.md#загрузка-тестовых-данных)
 
 ## Техническая проверка
 
-1. Под `admin` откройте «Клиенты», выберите III квартал 2026 года и отфильтруйте кандидатов на обзвон. Выберите трёх свободных клиентов, оставив `AAA00003` для шага 3. Откройте распределение и укажите двух операторов. Попробуйте сумму квот 2: сохранение должно быть недоступно. Укажите квоты 1 и 2. Сохраните назначение.
-2. Войдите как `operator-a` в отдельном профиле браузера. Откройте назначенного клиента, сохраните звонок с датой следующего контакта и обновите страницу. Запись должна остаться в карточке. Под `admin` найдите звонок в «Операторы» → «Работа за день».
-3. После второго среза назначьте свободного `AAA00003` оператору А из списка за III квартал. Под оператором выберите II квартал. В карточке должно быть передано 200 из 200 документов. Завершите обзвон и проверьте вкладку «Завершённые».
-4. Проверьте два отказа. Оператору недоступен раздел импорта. Если в копии `clients.xlsx` поставить `=NA()` в A3, предпросмотр должен показать ошибку, а до подтверждения справочник не должен измениться.
+| Что проверить | Ожидаемый результат |
+|---|---|
+| Справочник и два среза | Справочник содержит 30 клиентов. Предпросмотр показывает ошибки до сохранения. |
+| Распределение и звонок | Сумма квот должна совпасть с числом выбранных клиентов. Результат звонка сохраняется после обновления страницы. |
+| Роли | Список и импорт доступны администратору. Оператор работает с назначениями и общим пулом. |
+| Завершение обзвона | У клиента `AAA00003` по II кварталу передано 200 из 200 документов. После завершения клиент виден во вкладке «Завершённые» за этот период. |
 
-[Полный сценарий показа](docs/scenarios/sprint5-demo.md#репетиция-и-показ) · [Протоколы QA](reports/qa/README.md) · [CI проверяемого коммита](https://github.com/KoznovaAV/Re-Hub/actions/runs/48401849098)
+[Пошаговая приёмка](docs/review.md#техническая-проверка) · [QA-отчёты и автотесты](reports/qa/README.md) · [CI коммита 46f0df6](https://github.com/KoznovaAV/Re-Hub/actions/runs/48401849098)
 
-### Повторный запуск и диагностика
+## Архитектура
 
-- Команда `docker compose -p rehub-review-01 down` остановит экземпляр и сохранит импортированные данные.
-- Для повторной проверки с пустой базой остановите текущий экземпляр, выберите новое имя проекта, например `rehub-review-02`, и используйте его в командах запуска и выдачи паролей.
-- Состояние и ошибки запуска можно посмотреть командами `docker compose -p rehub-review-01 ps` и `docker compose -p rehub-review-01 logs --tail=80`.
-- Если порт занят, измените `WEB_PORT` или `BACKEND_PORT` в `.env`. Опубликованный адрес виден в `docker compose ps`. Используйте этот адрес в браузере.
+| Компонент | Назначение |
+|---|---|
+| [Vue 3 и Node.js](frontend/) | Интерфейс и прокси к Go API |
+| [Go 1.25](backend/) | Серверные сессии, роли, правила отбора, назначения и запись импорта |
+| [Python 3.12](parser-service/) | Разбор XLSX и выдача нормализованных строк по JSON-контракту |
+| [PostgreSQL 16](docker-compose.yml) | Справочник, срезы, история звонков и данные сессий |
 
-[План Б и сценарий показа](docs/scenarios/sprint5-demo.md#репетиция-и-показ) · [Итог H‑00 · закрыта](reports/H-00-status.md) · [Документация проекта](docs/README.md) · [Задачи и команда](docs/closed-issues.md)
+[Схема компонентов](docs/architecture/components.md) · [OpenAPI](backend/contracts/openapi.yaml) · [JSON-схемы](contracts/) · [Тесты для разработчиков](CONTRIBUTING.md#локальный-запуск-и-тесты)
+
+## Материалы проекта
+
+- [Состав MVP и отличия от текущего main](docs/mvp-status.md)
+- [Документация](docs/README.md) и [реестр задач](docs/closed-issues.md)
+- [Сценарий показа и план Б](docs/scenarios/sprint5-demo.md#репетиция-и-показ)
+- [Закрытие H‑00 и исходные результаты](reports/H-00-status.md)
