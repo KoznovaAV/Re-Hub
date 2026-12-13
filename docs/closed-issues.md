@@ -67,7 +67,7 @@
 | [#71](https://github.com/KoznovaAV/Re-Hub/issues/71) | T-22 · Сопоставление колонок для нестандартного XLSX | Артём | Выполнено |
 | [#72](https://github.com/KoznovaAV/Re-Hub/issues/72) | T-18: Проверить замену провайдера LLM | Алина | Снято или заменено |
 | [#74](https://github.com/KoznovaAV/Re-Hub/issues/74) | T-29: Подключить Go-бэкенд к реальной PostgreSQL | Александр | Выполнено |
-| [#76](https://github.com/KoznovaAV/Re-Hub/issues/76) | T-30 · Сделать успешный CI обязательным для слияния в main | — | Выполнено |
+| [#76](https://github.com/KoznovaAV/Re-Hub/issues/76) | T-30 · Сделать успешный CI обязательным для слияния в main | Алина | Выполнено |
 | [#77](https://github.com/KoznovaAV/Re-Hub/issues/77) | T-31 · Нагрузочный прогон импорта XLSX | Алина | Выполнено |
 | [#78](https://github.com/KoznovaAV/Re-Hub/issues/78) | T-32 · Серверные сессии и права доступа | Алина | Выполнено |
 | [#79](https://github.com/KoznovaAV/Re-Hub/issues/79) | T-33: Связать фронтенд и бэкенд (Core Flow) | Вячеслав | Выполнено |
@@ -76,8 +76,8 @@
 | [#82](https://github.com/KoznovaAV/Re-Hub/issues/82) | T-36 · Тесты правил backend | Александр | Выполнено |
 | [#83](https://github.com/KoznovaAV/Re-Hub/issues/83) | T-37: Написать интеграционные тесты API | Александр | Выполнено |
 | [#84](https://github.com/KoznovaAV/Re-Hub/issues/84) | T-38: Написать E2E-тесты (Сквозные) | Алина | Выполнено |
-| [#85](https://github.com/KoznovaAV/Re-Hub/issues/85) | T-39 · Проверить сборку показа и резервный экземпляр | — | Выполнено |
-| [#86](https://github.com/KoznovaAV/Re-Hub/issues/86) | T-40: Развернуть Staging-окружение и сценарий демо | — | Снято или заменено |
-| [#135](https://github.com/KoznovaAV/Re-Hub/issues/135) | Добавлять новые периоды документов при импорте среза | — | Выполнено |
+| [#85](https://github.com/KoznovaAV/Re-Hub/issues/85) | T-39 · Проверить сборку показа и резервный экземпляр | Алина | Выполнено |
+| [#86](https://github.com/KoznovaAV/Re-Hub/issues/86) | T-40: Развернуть Staging-окружение и сценарий демо | Алина | Снято или заменено |
+| [#135](https://github.com/KoznovaAV/Re-Hub/issues/135) | Добавлять новые периоды документов при импорте среза | Алина | Выполнено |
 
 [Распределение ролей](data/ReHub_common_data_contract.md#14-владельцы-и-изменение-контракта) · [Состав MVP](mvp-status.md) · [Доска команды](https://github.com/users/KoznovaAV/projects/5/views/1)
