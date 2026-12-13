@@ -79,4 +79,4 @@ Start-Process "http://127.0.0.1:3012/"
 2. На вкладке **«Срез»** загрузите [`snapshot_1.xlsx`](https://github.com/KoznovaAV/Re-Hub/blob/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8/snapshot_1.xlsx) с датой **29.09.2026** и подтвердите импорт. В реестре выберите III квартал 2026 года, чтобы собрать список для обзвона.
 3. Для показа завершённого обзвона загрузите [`snapshot_2.xlsx`](https://github.com/KoznovaAV/Re-Hub/blob/46f0df64e5dd7650c09f3e69dece082bf5d816b3/contracts/testing/h00/s1-s8/snapshot_2.xlsx) с датой **20.10.2026**. У клиента `AAA00003` переданы все 200 документов за II квартал. Порядок назначения и завершения обзвона — в [сценарии показа](docs/scenarios/sprint5-demo.md#репетиция-и-показ).
 
-[План Б и сценарий показа](docs/scenarios/sprint5-demo.md#репетиция-и-показ) · [Итог H‑00 · закрыта](reports/H-00-status.md) · [Документация проекта](docs/README.md)
+[План Б и сценарий показа](docs/scenarios/sprint5-demo.md#репетиция-и-показ) · [Итог H‑00 · закрыта](reports/H-00-status.md) · [Документация проекта](docs/README.md) · [Задачи и команда](docs/closed-issues.md)
